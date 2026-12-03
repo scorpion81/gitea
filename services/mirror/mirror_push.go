@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
@@ -176,7 +177,7 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 			if len(checkedIPs) == 0 {
 				return fmt.Errorf("remote address is not allowed: no checked SSH addresses returned")
 			}
-			sshCommand, err := buildPushMirrorSSHCommand(remoteURL.String(), checkedIPs[0])
+			sshCommand, err := buildPushMirrorSSHCommand(remoteURL.String(), checkedIPs[0], filepath.Join(setting.Git.HomePath, ".ssh", "known_hosts"))
 			if err != nil {
 				return fmt.Errorf("build SSH push command: %w", err)
 			}
