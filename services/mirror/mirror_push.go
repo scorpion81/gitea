@@ -189,6 +189,18 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 			if len(checkedIPs) == 0 {
 				return fmt.Errorf("remote address is not allowed: no checked SSH addresses returned")
 			}
+		case "file":
+			localPath := remoteURL.URL.Host + remoteURL.URL.Path
+			if !filepath.IsAbs(localPath) {
+				return fmt.Errorf("local push mirror path must be absolute")
+			}
+			isDir, err := util.IsDir(localPath)
+			if err != nil {
+				return fmt.Errorf("check local push mirror path: %w", err)
+			}
+			if !isDir {
+				return fmt.Errorf("local push mirror path is not a directory")
+			}
 		default:
 			return fmt.Errorf("unsupported push mirror URL scheme %q", remoteURL.URL.Scheme)
 		}
