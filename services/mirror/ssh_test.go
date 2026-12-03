@@ -51,6 +51,20 @@ func TestBuildPushMirrorSSHCommand(t *testing.T) {
 	assert.Contains(t, args, "ControlPersist=no")
 }
 
+func TestBuildPushMirrorSSHCommandIPv6(t *testing.T) {
+	checkedIP := netip.MustParseAddr("2001:4860:4860::8888")
+	sshDir := t.TempDir()
+	knownHostsPath := filepath.Join(sshDir, "known_hosts")
+	command, err := buildPushMirrorSSHCommand("ssh://git@[git.example.com]:2222/team/repo.git", checkedIP, sshDir, knownHostsPath)
+	require.NoError(t, err)
+
+	args, err := shellquote.Split(command)
+	require.NoError(t, err)
+	assert.Contains(t, args, "HostName=2001:4860:4860::8888")
+	assert.Contains(t, args, "HostKeyAlias=git.example.com")
+	assert.Contains(t, args, "UserKnownHostsFile="+knownHostsPath)
+}
+
 func TestBuildPushMirrorSSHCommandRejectsInvalidInput(t *testing.T) {
 	_, err := buildPushMirrorSSHCommand("https://git@example.com/team/repo.git", netip.MustParseAddr("203.0.113.17"), "/tmp/.ssh", "/tmp/known_hosts")
 	assert.Error(t, err)
