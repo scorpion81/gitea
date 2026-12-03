@@ -14,6 +14,7 @@ import (
 	"gitea.dev/modules/util"
 
 	"xorm.io/builder"
+	"xorm.io/xorm"
 )
 
 var ErrPushMirrorSSHKeyInUse = errors.New("push mirror SSH identity is used by a push mirror")
@@ -74,24 +75,25 @@ func GetPushMirrorSSHKeysByRepoID(ctx context.Context, repoID int64) ([]*PushMir
 // the surrounding transaction. It works with SQLite as well as row-locking
 // databases, without relying on dialect-specific SELECT FOR UPDATE syntax.
 func lockPushMirrorSSHKey(ctx context.Context, repoID, keyID int64) error {
-	// Read the current name first, then write that same value through XORM.
-	// Using the model API keeps configured table prefixes intact. The UPDATE
-	// obtains the row lock; the second read detects deletion between these steps.
-	key, err := GetPushMirrorSSHKeyByID(ctx, repoID, keyID)
+	// This helper is only called from a transaction. FOR UPDATE protects the
+	// row on databases with row-level locks. The no-op UPDATE also acquires a
+	// write lock on SQLite, where FOR UPDATE is not supported.
+	sess, ok := db.GetEngine(ctx).(*xorm.Session)
+	if !ok {
+		return fmt.Errorf("push mirror SSH identity lock requires a database transaction")
+	}
+	var key PushMirrorSSHKey
+	has, err := sess.Where(builder.Eq{"repo_id": repoID, "id": keyID}).ForUpdate().Get(&key)
 	if err != nil {
 		return err
 	}
-	updated, err := db.GetEngine(ctx).
-		Where(builder.Eq{"repo_id": repoID, "id": keyID}).
-		Cols("name").
-		Update(&PushMirrorSSHKey{Name: key.Name})
-	if err != nil {
-		return err
-	}
-	if updated != 1 {
+	if !has {
 		return util.NewNotExistErrorf("push mirror SSH identity does not exist [repo_id: %d, key_id: %d]", repoID, keyID)
 	}
-	return nil
+	_, err = sess.Where(builder.Eq{"repo_id": repoID, "id": keyID}).
+		Cols("name").
+		Update(&PushMirrorSSHKey{Name: key.Name})
+	return err
 }
 
 // DeletePushMirrorSSHKey deletes an unused identity belonging to the given repository.
