@@ -168,3 +168,17 @@ func TestProxy(t *testing.T) {
 	_, err := NewPolicy("test", Lax, WithProxy(http.ProxyURL(&url.URL{Scheme: "socks4", Host: "proxy.corp:1080"}))).Proxy(&http.Request{})
 	assert.ErrorContains(t, err, "unsupported proxy scheme")
 }
+
+func TestDialPort(t *testing.T) {
+	for rawURL, want := range map[string]uint16{
+		"http://example.com":     80,
+		"https://example.com":    443,
+		"git://example.com":      9418,
+		"ssh://example.com":      22,
+		"ssh://example.com:2222": 2222,
+	} {
+		u, err := url.Parse(rawURL)
+		require.NoError(t, err)
+		assert.Equal(t, want, dialPort(u), rawURL)
+	}
+}
