@@ -133,6 +133,13 @@ func TestMirrorPushSSH(t *testing.T) {
 			require.NoError(t, git.ManagedConfigAdd(t.Context(), sourceRepo.CodeStorageRepo(), remoteConfig+".pushurl", decoyRemote))
 			assert.False(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
 				"SSH push must reject multiple configured push URLs")
+
+			// URL rewrite rules are rejected as well: otherwise Git could rewrite
+			// the checked URL to a different destination during the actual push.
+			rewriteKey := "url.ssh://127.0.0.1:1/rewritten/.insteadOf"
+			require.NoError(t, git.ManagedConfigAdd(t.Context(), sourceRepo.CodeStorageRepo(), rewriteKey, remote))
+			_, err = git.ParseRemotePushAddressURL(t.Context(), sourceRepo.CodeStorageRepo(), mirrors[0].RemoteName)
+			require.ErrorContains(t, err, "URL rewrite rules are not supported")
 		})
 	})
 }
