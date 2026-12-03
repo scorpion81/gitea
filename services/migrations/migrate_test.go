@@ -86,7 +86,10 @@ func TestPushMirrorSSHURLAllowed(t *testing.T) {
 	assert.Equal(t, "ssh://git@8.8.8.8:22/team/repo.git", scpAddress)
 	assert.NoError(t, IsPushMirrorURLAllowed(scpAddress, nil))
 
-	assert.Error(t, IsPushMirrorURLAllowed("ssh://git@example.com/team/repo.git", nil))
+	parsedDNS, err := parsePushMirrorSSHURL("ssh://git@example.com/team/repo.git")
+	assert.NoError(t, err)
+	assert.Equal(t, "example.com", parsedDNS.Hostname())
+	assert.Error(t, IsPushMirrorURLAllowed("ssh://example.com/team/repo.git", nil))
 	assert.Error(t, IsPushMirrorURLAllowed("ssh://8.8.8.8/team/repo.git", nil))
 	assert.Error(t, IsPushMirrorURLAllowed("ssh://git@192.0.2.1:22/team/repo.git", nil))
 	assert.Error(t, IsPushMirrorURLAllowed("ssh://git@127.0.0.1:22/team/repo.git", nil))
