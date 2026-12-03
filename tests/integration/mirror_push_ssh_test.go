@@ -46,9 +46,9 @@ func TestMirrorPushSSH(t *testing.T) {
 		restoreGitHome := test.MockVariableValue(&setting.Git.HomePath, gitHome)
 		defer restoreGitHome()
 
-		// The integration SSH listener binds localhost through IPv4 on this
-		// test setup. Use that address explicitly instead of allowing the
-		// resolver to select ::1, and permit loopback in the migration policy.
+		// Resolve localhost through the real system resolver. The integration
+		// SSH listener is IPv4-only, so an IPv6 result (if returned first) also
+		// exercises fallback to the next already-checked address.
 		restoreAllowedHosts := test.MockVariableValue(&setting.Migrations.AllowedHostList, "loopback")
 		defer restoreAllowedHosts()
 
@@ -71,7 +71,7 @@ func TestMirrorPushSSH(t *testing.T) {
 			knownHosts := filepath.Join(sshDir, "known_hosts")
 			require.NoError(t, os.WriteFile(knownHosts, nil, 0o600))
 
-			host := "127.0.0.1"
+			host := "localhost"
 			port := strconv.Itoa(setting.SSH.ListenPort)
 			remote := fmt.Sprintf("ssh://git@%s/%s/%s.git",
 				net.JoinHostPort(host, port), url.PathEscape(user.Name), url.PathEscape(targetRepo.Name))
