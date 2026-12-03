@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 
 	giturl "gitea.dev/modules/git/url"
@@ -48,11 +49,27 @@ func buildPushMirrorSSHCommand(remoteURL string, checkedIP netip.Addr, sshDir, k
 		"-o", "CheckHostIP=no",
 		"-o", "VerifyHostKeyDNS=no",
 		"-o", "IdentitiesOnly=yes",
-		"-i", sshDir + "/id_ed25519",
-		"-i", sshDir + "/id_ecdsa",
-		"-i", sshDir + "/id_rsa",
-		"-i", sshDir + "/id_ed25519_sk",
-		"-i", sshDir + "/id_ecdsa_sk",
+		"-o", "IdentityFile=none",
+	}
+
+	// Only pass identity files that exist. Besides avoiding OpenSSH warnings,
+	// IdentityFile=none above prevents implicit identities from the account's
+	// real home directory from being considered.
+	for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa", "id_ed25519_sk", "id_ecdsa_sk"} {
+		path := filepath.Join(sshDir, name)
+		info, err := os.Stat(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", fmt.Errorf("stat SSH identity file %q: %w", path, err)
+		}
+		if info.Mode().IsRegular() {
+			args = append(args, "-i", path)
+		}
+	}
+
+	args = append(args,
 		"-o", "IdentityAgent=none",
 		"-o", "ProxyCommand=none",
 		"-o", "ProxyJump=none",
@@ -62,7 +79,7 @@ func buildPushMirrorSSHCommand(remoteURL string, checkedIP netip.Addr, sshDir, k
 		"-o", "ForwardAgent=no",
 		"-o", "ClearAllForwardings=yes",
 		"-o", "PermitLocalCommand=no",
-	}
+	)
 	return shellquote.Join(args...), nil
 }
 
