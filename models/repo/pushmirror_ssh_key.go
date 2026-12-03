@@ -12,6 +12,7 @@ import (
 	"gitea.dev/models/db"
 	"gitea.dev/modules/timeutil"
 	"gitea.dev/modules/util"
+	"gitea.dev/modules/setting"
 
 	"xorm.io/builder"
 	"xorm.io/xorm"
@@ -75,15 +76,19 @@ func GetPushMirrorSSHKeysByRepoID(ctx context.Context, repoID int64) ([]*PushMir
 // the surrounding transaction. It works with SQLite as well as row-locking
 // databases, without relying on dialect-specific SELECT FOR UPDATE syntax.
 func lockPushMirrorSSHKey(ctx context.Context, repoID, keyID int64) error {
-	// This helper is only called from a transaction. FOR UPDATE protects the
-	// row on databases with row-level locks. The no-op UPDATE also acquires a
-	// write lock on SQLite, where FOR UPDATE is not supported.
+	// This helper is only called from a transaction. FOR UPDATE is supported
+	// by XORM for MySQL and PostgreSQL. The no-op UPDATE obtains a write lock
+	// on SQLite and MSSQL, where XORM does not support FOR UPDATE.
 	sess, ok := db.GetEngine(ctx).(*xorm.Session)
 	if !ok {
 		return fmt.Errorf("push mirror SSH identity lock requires a database transaction")
 	}
 	var key PushMirrorSSHKey
-	has, err := sess.Where(builder.Eq{"repo_id": repoID, "id": keyID}).ForUpdate().Get(&key)
+	query := sess.Where(builder.Eq{"repo_id": repoID, "id": keyID})
+	if setting.Database.Type.IsMySQL() || setting.Database.Type.IsPostgreSQL() {
+		query = query.ForUpdate()
+	}
+	has, err := query.Get(&key)
 	if err != nil {
 		return err
 	}
