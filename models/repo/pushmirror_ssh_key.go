@@ -5,6 +5,7 @@ package repo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -14,6 +15,8 @@ import (
 
 	"xorm.io/builder"
 )
+
+var ErrPushMirrorSSHKeyInUse = errors.New("push mirror SSH identity is used by a push mirror")
 
 // PushMirrorSSHKey stores an SSH identity scoped to a single repository.
 // The private key must only ever be stored in EncryptedPrivateKey.
@@ -66,7 +69,14 @@ func GetPushMirrorSSHKeysByRepoID(ctx context.Context, repoID int64) ([]*PushMir
 	return keys, nil
 }
 
-// DeletePushMirrorSSHKey deletes an identity only if it belongs to the given repository.
+// DeletePushMirrorSSHKey deletes an unused identity belonging to the given repository.
 func DeletePushMirrorSSHKey(ctx context.Context, repoID, keyID int64) (int64, error) {
+	inUse, err := db.GetEngine(ctx).Where("repo_id = ? AND ssh_key_id = ?", repoID, keyID).Count(new(PushMirror))
+	if err != nil {
+		return 0, err
+	}
+	if inUse > 0 {
+		return 0, ErrPushMirrorSSHKeyInUse
+	}
 	return db.GetEngine(ctx).Where(builder.Eq{"repo_id": repoID, "id": keyID}).Delete(new(PushMirrorSSHKey))
 }
