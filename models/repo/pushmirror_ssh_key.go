@@ -81,14 +81,17 @@ func lockPushMirrorSSHKey(ctx context.Context, repoID, keyID int64) error {
 	if err != nil {
 		return err
 	}
-	if _, err := db.GetEngine(ctx).
+	updated, err := db.GetEngine(ctx).
 		Where(builder.Eq{"repo_id": repoID, "id": keyID}).
 		Cols("name").
-		Update(&PushMirrorSSHKey{Name: key.Name}); err != nil {
+		Update(&PushMirrorSSHKey{Name: key.Name})
+	if err != nil {
 		return err
 	}
-	_, err = GetPushMirrorSSHKeyByID(ctx, repoID, keyID)
-	return err
+	if updated != 1 {
+		return util.NewNotExistErrorf("push mirror SSH identity does not exist [repo_id: %d, key_id: %d]", repoID, keyID)
+	}
+	return nil
 }
 
 // DeletePushMirrorSSHKey deletes an unused identity belonging to the given repository.
