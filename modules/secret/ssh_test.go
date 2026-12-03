@@ -12,7 +12,7 @@ import (
 
 func TestSSHPrivateKeyEncryptionRoundTrip(t *testing.T) {
 	const (
-		secretKey = "test-secret-key"
+		secretKey  = "test-secret-key"
 		privateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\ntest private key material\n-----END OPENSSH PRIVATE KEY-----"
 	)
 
