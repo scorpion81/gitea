@@ -10,9 +10,9 @@ import (
 	"strings"
 
 	"gitea.dev/models/db"
+	"gitea.dev/modules/setting"
 	"gitea.dev/modules/timeutil"
 	"gitea.dev/modules/util"
-	"gitea.dev/modules/setting"
 
 	"xorm.io/builder"
 	"xorm.io/xorm"
@@ -72,13 +72,11 @@ func GetPushMirrorSSHKeysByRepoID(ctx context.Context, repoID int64) ([]*PushMir
 }
 
 // lockPushMirrorSSHKey serializes assigning an SSH identity with deleting it.
-// The no-op UPDATE obtains a write lock on the identity row for the duration of
-// the surrounding transaction. It works with SQLite as well as row-locking
-// databases, without relying on dialect-specific SELECT FOR UPDATE syntax.
+// The surrounding transaction keeps the row lock until commit or rollback.
 func lockPushMirrorSSHKey(ctx context.Context, repoID, keyID int64) error {
 	// This helper is only called from a transaction. FOR UPDATE is supported
-	// by XORM for MySQL and PostgreSQL. The no-op UPDATE obtains a write lock
-	// on SQLite and MSSQL, where XORM does not support FOR UPDATE.
+	// by XORM for MySQL and PostgreSQL. SQLite and MSSQL use a no-op UPDATE
+	// to acquire a write lock before the identity can be assigned or deleted.
 	sess, ok := db.GetEngine(ctx).(*xorm.Session)
 	if !ok {
 		return fmt.Errorf("push mirror SSH identity lock requires a database transaction")
@@ -95,10 +93,19 @@ func lockPushMirrorSSHKey(ctx context.Context, repoID, keyID int64) error {
 	if !has {
 		return util.NewNotExistErrorf("push mirror SSH identity does not exist [repo_id: %d, key_id: %d]", repoID, keyID)
 	}
-	_, err = sess.Where(builder.Eq{"repo_id": repoID, "id": keyID}).
+	affected, err := sess.Where(builder.Eq{"repo_id": repoID, "id": keyID}).
 		Cols("name").
 		Update(&PushMirrorSSHKey{Name: key.Name})
-	return err
+	if err != nil {
+		return err
+	}
+	// Unlike MySQL's default RowsAffected behavior for no-op updates, the
+	// MSSQL driver reports matched rows. A zero count therefore means that
+	// the row disappeared between the initial read and the locking UPDATE.
+	if setting.Database.Type.IsMSSQL() && affected == 0 {
+		return util.NewNotExistErrorf("push mirror SSH identity does not exist [repo_id: %d, key_id: %d]", repoID, keyID)
+	}
+	return nil
 }
 
 // DeletePushMirrorSSHKey deletes an unused identity belonging to the given repository.
