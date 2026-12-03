@@ -214,6 +214,18 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 		if err := git.ManagedRemoteAdd(ctx, storageRepo, pushRemoteName, remoteURL.String(), git.RemoteOptionMirrorPush); err != nil {
 			return fmt.Errorf("create validated push remote: %w", err)
 		}
+		// Push mirrors intentionally publish branches and tags only. Preserve
+		// the managed remote's explicit refspec scope on the isolated remote;
+		// otherwise --mirror would also publish internal refs such as refs/pull.
+		for _, refspec := range []string{
+			"+refs/heads/*:refs/heads/*",
+			"+refs/tags/*:refs/tags/*",
+		} {
+			if err := git.ManagedConfigAdd(ctx, storageRepo, "remote."+pushRemoteName+".push", refspec); err != nil {
+				_ = git.ManagedRemoteRemove(context.Background(), storageRepo, pushRemoteName)
+				return fmt.Errorf("configure validated push remote refspec: %w", err)
+			}
+		}
 		defer func() {
 			if err := git.ManagedRemoteRemove(context.Background(), storageRepo, pushRemoteName); err != nil {
 				log.Error("Remove validated push remote %s: %v", pushRemoteName, err)
