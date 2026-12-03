@@ -19,7 +19,9 @@ import (
 	"gitea.dev/models/unittest"
 	user_model "gitea.dev/models/user"
 	"gitea.dev/modules/git"
+	"gitea.dev/modules/secret"
 	"gitea.dev/modules/setting"
+	api "gitea.dev/modules/structs"
 	"gitea.dev/modules/test"
 	mirror_service "gitea.dev/services/mirror"
 	repo_service "gitea.dev/services/repository"
@@ -114,6 +116,53 @@ func TestMirrorPushSSH(t *testing.T) {
 			require.NoError(t, os.WriteFile(knownHosts, []byte(strings.Join(knownHostLines, "\n")+"\n"), 0o600))
 			assert.True(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
 				"SSH push should succeed with a trusted host key and registered user key")
+
+			// Store a second key encrypted as a repository-scoped mirror identity.
+			// It is registered as an SSH key at the destination, but its private
+			// part is never installed in Git's SSH home directory.
+			selectedCiphertext, selectedPublicKey, selectedFingerprint, err := secret.GenerateSSHPrivateKey(
+				setting.SecretKey, "repository push mirror integration test")
+			require.NoError(t, err)
+			require.True(t, setting.SecretKeyIsSet, "integration tests must configure SECRET_KEY")
+			selectedIdentity := &repo_model.PushMirrorSSHKey{
+				RepoID:              sourceRepo.ID,
+				Name:                "integration-selected-key",
+				EncryptedPrivateKey: selectedCiphertext,
+				PublicKey:           selectedPublicKey,
+				Fingerprint:         selectedFingerprint,
+			}
+			require.NoError(t, repo_model.CreatePushMirrorSSHKey(t.Context(), selectedIdentity))
+
+			keyToken := getTokenForLoggedInUser(t, session, auth_model.AccessTokenScopeWriteUser)
+			keyRequest := NewRequestWithJSON(t, "POST", "/api/v1/user/keys", api.CreateKeyOption{
+				Title: "repository-push-mirror-test-key",
+				Key:   strings.TrimSpace(selectedPublicKey),
+			}).AddTokenAuth(keyToken)
+			MakeRequest(t, keyRequest, 201)
+
+			mirrors[0].SSHKeyID = selectedIdentity.ID
+			_, err = db.GetEngine(t.Context()).ID(mirrors[0].ID).Cols("ssh_key_id").Update(mirrors[0])
+			require.NoError(t, err)
+
+			// Remove the legacy account identity: success now proves that the
+			// decrypted, selected repository identity is the one OpenSSH uses.
+			require.NoError(t, os.Remove(identityFile))
+			assert.True(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
+				"SSH push should succeed using only the selected repository identity")
+
+			// Corrupting the authenticated ciphertext must fail closed instead
+			// of falling back to another identity.
+			originalCiphertext := selectedIdentity.EncryptedPrivateKey
+			selectedIdentity.EncryptedPrivateKey += "tampered"
+			_, err = db.GetEngine(t.Context()).ID(selectedIdentity.ID).Cols("encrypted_private_key").Update(selectedIdentity)
+			require.NoError(t, err)
+			assert.False(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
+				"SSH push must reject a tampered repository identity")
+			selectedIdentity.EncryptedPrivateKey = originalCiphertext
+			_, err = db.GetEngine(t.Context()).ID(selectedIdentity.ID).Cols("encrypted_private_key").Update(selectedIdentity)
+			require.NoError(t, err)
+			assert.True(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
+				"SSH push should succeed again after restoring the selected identity")
 
 			sourceGitRepo, err := git.OpenRepository(t.Context(), sourceRepo)
 			require.NoError(t, err)
