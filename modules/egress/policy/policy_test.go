@@ -191,9 +191,7 @@ func TestResolveAndCheckHostIPs(t *testing.T) {
 	target := hostURL(t, "ssh://git@example.com:2222/repo.git")
 
 	t.Run("returns deduplicated checked addresses", func(t *testing.T) {
-		want := []netip.Addr{netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("8.8.8.8")}
-		// Documentation ranges are restricted by policy, so use public addresses.
-		want = []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("1.1.1.1")}
+		want := []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("1.1.1.1")}
 		got, err := policy.resolveAndCheckHostIPs(context.Background(), target, func(_ context.Context, network, host string) ([]netip.Addr, error) {
 			assert.Equal(t, "ip", network)
 			assert.Equal(t, "example.com", host)
