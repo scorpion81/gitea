@@ -179,11 +179,18 @@ func (p *Policy) CheckHost(u *url.URL) error {
 // falling back to a hostname-only check. Callers that make an external connection must
 // use one of the returned addresses to avoid a DNS rebinding/TOCTOU gap.
 func (p *Policy) ResolveAndCheckHostIPs(ctx context.Context, u *url.URL) ([]netip.Addr, error) {
+	return p.resolveAndCheckHostIPs(ctx, u, net.DefaultResolver.LookupNetIP)
+}
+
+func (p *Policy) resolveAndCheckHostIPs(ctx context.Context, u *url.URL, lookup func(context.Context, string, string) ([]netip.Addr, error)) ([]netip.Addr, error) {
 	host, port := u.Hostname(), dialPort(u)
 	if host == "" {
 		return nil, fmt.Errorf("%s target has no host", p.usage)
 	}
 	if ip, err := netip.ParseAddr(host); err == nil {
+		if ip.Zone() != "" {
+			return nil, fmt.Errorf("%s target has an IPv6 zone identifier", p.usage)
+		}
 		ip = ip.Unmap()
 		if err := p.checkAddr("", netip.AddrPortFrom(ip, port)); err != nil {
 			return nil, err
@@ -191,7 +198,7 @@ func (p *Policy) ResolveAndCheckHostIPs(ctx context.Context, u *url.URL) ([]neti
 		return []netip.Addr{ip}, nil
 	}
 
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	ips, err := lookup(ctx, "ip", host)
 	if err != nil {
 		return nil, fmt.Errorf("resolve %q: %w", host, err)
 	}
