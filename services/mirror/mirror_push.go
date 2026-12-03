@@ -161,13 +161,13 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 		}
 		// re-validate every sync, the allow/block lists may have changed since the mirror was added
 		switch remoteURL.URL.Scheme {
-		case "http", "https", "git":
-			if err := migrations.IsMigrateURLAllowed(remoteURL.String(), nil); err != nil {
+		case "http", "https", "git", "ssh":
+			if err := migrations.IsPushMirrorURLAllowed(remoteURL.String(), nil); err != nil {
 				return fmt.Errorf("remote address is not allowed: %w", err)
 			}
 		}
 
-		if setting.LFS.StartServer {
+		if setting.LFS.StartServer && remoteURL.URL.Scheme != "ssh" {
 			log.Trace("SyncMirrors [repo: %-v]: syncing LFS objects...", m.Repo)
 
 			gitRepo, err := git.OpenRepository(ctx, storageRepo)
