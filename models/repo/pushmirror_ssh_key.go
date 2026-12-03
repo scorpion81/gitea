@@ -83,8 +83,11 @@ func lockPushMirrorSSHKey(ctx context.Context, repoID, keyID int64) error {
 	}
 	var key PushMirrorSSHKey
 	query := sess.Where(builder.Eq{"repo_id": repoID, "id": keyID})
+	useWriteLock := setting.Database.Type.IsSQLite3() || setting.Database.Type.IsMSSQL()
 	if setting.Database.Type.IsMySQL() || setting.Database.Type.IsPostgreSQL() {
 		query = query.ForUpdate()
+	} else if !useWriteLock {
+		return fmt.Errorf("unsupported database dialect for push mirror SSH identity locking: %s", setting.Database.Type)
 	}
 	has, err := query.Get(&key)
 	if err != nil {
@@ -93,16 +96,15 @@ func lockPushMirrorSSHKey(ctx context.Context, repoID, keyID int64) error {
 	if !has {
 		return util.NewNotExistErrorf("push mirror SSH identity does not exist [repo_id: %d, key_id: %d]", repoID, keyID)
 	}
-	_, err = sess.Where(builder.Eq{"repo_id": repoID, "id": keyID}).
-		Cols("name").
-		Update(&PushMirrorSSHKey{Name: key.Name})
-	if err != nil {
-		return err
-	}
-	// The no-op UPDATE acquires a write lock on SQLite and MSSQL. Re-read
-	// through the same transaction instead of relying on RowsAffected, whose
-	// no-op semantics differ between database drivers.
-	if setting.Database.Type.IsSQLite3() || setting.Database.Type.IsMSSQL() {
+	if useWriteLock {
+		// SQLite and MSSQL acquire the required write lock with a no-op UPDATE.
+		if _, err := sess.Where(builder.Eq{"repo_id": repoID, "id": keyID}).
+			Cols("name").
+			Update(&PushMirrorSSHKey{Name: key.Name}); err != nil {
+			return err
+		}
+		// Re-read through the same transaction instead of relying on
+		// RowsAffected, whose no-op semantics differ between database drivers.
 		var lockedKey PushMirrorSSHKey
 		has, err = sess.Where(builder.Eq{"repo_id": repoID, "id": keyID}).Get(&lockedKey)
 		if err != nil {
