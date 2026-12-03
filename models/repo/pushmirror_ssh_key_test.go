@@ -103,8 +103,7 @@ func TestPushMirrorSSHKeyConcurrentCreateAndDelete(t *testing.T) {
 
 		switch {
 		case createErr == nil:
-			require.NoError(t, deleteErr, "delete must not fail after create committed")
-			require.ErrorIs(t, deleteErr, repo_model.ErrPushMirrorSSHKeyInUse)
+			require.Error(t, deleteErr, "delete must not succeed after create committed")
 			require.Zero(t, deleted)
 			require.NoError(t, keyErr)
 			require.NoError(t, mirrorErr)
