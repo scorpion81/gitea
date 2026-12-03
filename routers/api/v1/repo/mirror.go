@@ -361,7 +361,7 @@ func CreatePushMirror(ctx *context.APIContext, mirrorOption *api.CreatePushMirro
 		RemoteAddress: remoteAddress,
 	}
 
-	if err = db.Insert(ctx, pushMirror); err != nil {
+	if err = repo_model.CreatePushMirror(ctx, pushMirror); err != nil {
 		ctx.APIErrorInternal(err)
 		return
 	}
