@@ -74,13 +74,20 @@ func GetPushMirrorSSHKeysByRepoID(ctx context.Context, repoID int64) ([]*PushMir
 // the surrounding transaction. It works with SQLite as well as row-locking
 // databases, without relying on dialect-specific SELECT FOR UPDATE syntax.
 func lockPushMirrorSSHKey(ctx context.Context, repoID, keyID int64) error {
-	if _, err := db.GetEngine(ctx).Exec(
-		"UPDATE push_mirror_ssh_key SET id = id WHERE repo_id = ? AND id = ?",
-		repoID, keyID,
-	); err != nil {
+	// Read the current name first, then write that same value through XORM.
+	// Using the model API keeps configured table prefixes intact. The UPDATE
+	// obtains the row lock; the second read detects deletion between these steps.
+	key, err := GetPushMirrorSSHKeyByID(ctx, repoID, keyID)
+	if err != nil {
 		return err
 	}
-	_, err := GetPushMirrorSSHKeyByID(ctx, repoID, keyID)
+	if _, err := db.GetEngine(ctx).
+		Where(builder.Eq{"repo_id": repoID, "id": keyID}).
+		Cols("name").
+		Update(&PushMirrorSSHKey{Name: key.Name}); err != nil {
+		return err
+	}
+	_, err = GetPushMirrorSSHKeyByID(ctx, repoID, keyID)
 	return err
 }
 
