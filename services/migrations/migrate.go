@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"gitea.dev/modules/container"
 	"gitea.dev/modules/egress"
 	"gitea.dev/modules/git"
+	giturl "gitea.dev/modules/git/url"
 	"gitea.dev/modules/log"
 	base "gitea.dev/modules/migration"
 	"gitea.dev/modules/setting"
@@ -85,6 +87,38 @@ func IsMigrateURLAllowed(remoteURL string, doer *user_model.User) error {
 
 	if err := egress.NewMigrationPolicy().CheckHostIPs(u); err != nil {
 		return &git.ErrInvalidCloneAddr{Host: u.Hostname(), IsPermissionDenied: true}
+	}
+	return nil
+}
+
+// IsPushMirrorURLAllowed checks a push-mirror destination. SSH is deliberately
+// restricted to IP literals for now: unlike HTTP, the external git/ssh process
+// does not use the migration policy's dial-time guard. Using an IP literal
+// makes the address checked here the address OpenSSH will connect to, avoiding
+// a DNS rebinding/TOCTOU gap in this prototype.
+func IsPushMirrorURLAllowed(remoteURL string, doer *user_model.User) error {
+	parsed, err := giturl.ParseGitURL(remoteURL)
+	if err != nil {
+		return &git.ErrInvalidCloneAddr{IsURLError: true, Host: remoteURL}
+	}
+
+	if parsed.Scheme != "ssh" {
+		return IsMigrateURLAllowed(remoteURL, doer)
+	}
+
+	host := parsed.Hostname()
+	ip, err := netip.ParseAddr(host)
+	if err != nil || ip.Zone() != "" || parsed.Port() == "" || parsed.User == nil || parsed.User.Username() == "" {
+		return &git.ErrInvalidCloneAddr{
+			Host:               host,
+			IsProtocolInvalid:  true,
+			IsPermissionDenied: true,
+			IsURLError:         true,
+		}
+	}
+
+	if err := egress.NewMigrationPolicy().CheckHostIPs(parsed.URL); err != nil {
+		return &git.ErrInvalidCloneAddr{Host: host, IsPermissionDenied: true}
 	}
 	return nil
 }
