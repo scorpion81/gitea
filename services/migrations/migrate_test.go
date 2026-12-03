@@ -96,6 +96,15 @@ func TestPushMirrorSSHURLAllowed(t *testing.T) {
 
 	restore := test.MockVariableValue(&setting.Migrations.AllowedHostList, "loopback")
 	assert.NoError(t, IsPushMirrorURLAllowed("ssh://git@127.0.0.1:22/team/repo.git", nil))
+
+	// Exercise the real resolver path with a DNS name. Every address returned
+	// for localhost must be loopback and pass the configured egress policy.
+	resolvedIPs, resolveErr := ResolvePushMirrorSSHHost(t.Context(), "ssh://git@localhost:22/team/repo.git")
+	assert.NoError(t, resolveErr)
+	assert.NotEmpty(t, resolvedIPs)
+	for _, ip := range resolvedIPs {
+		assert.True(t, ip.IsLoopback(), "localhost resolved to non-loopback address %s", ip)
+	}
 	restore()
 
 	restore = test.MockVariableValue(&setting.Migrations.BlockedHostList, "8.8.8.8")
