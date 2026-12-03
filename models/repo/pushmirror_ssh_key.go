@@ -93,17 +93,24 @@ func lockPushMirrorSSHKey(ctx context.Context, repoID, keyID int64) error {
 	if !has {
 		return util.NewNotExistErrorf("push mirror SSH identity does not exist [repo_id: %d, key_id: %d]", repoID, keyID)
 	}
-	affected, err := sess.Where(builder.Eq{"repo_id": repoID, "id": keyID}).
+	_, err = sess.Where(builder.Eq{"repo_id": repoID, "id": keyID}).
 		Cols("name").
 		Update(&PushMirrorSSHKey{Name: key.Name})
 	if err != nil {
 		return err
 	}
-	// Unlike MySQL's default RowsAffected behavior for no-op updates, the
-	// MSSQL driver reports matched rows. A zero count therefore means that
-	// the row disappeared between the initial read and the locking UPDATE.
-	if setting.Database.Type.IsMSSQL() && affected == 0 {
-		return util.NewNotExistErrorf("push mirror SSH identity does not exist [repo_id: %d, key_id: %d]", repoID, keyID)
+	// The no-op UPDATE acquires a write lock on SQLite and MSSQL. Re-read
+	// through the same transaction instead of relying on RowsAffected, whose
+	// no-op semantics differ between database drivers.
+	if setting.Database.Type.IsSQLite3() || setting.Database.Type.IsMSSQL() {
+		var lockedKey PushMirrorSSHKey
+		has, err = sess.Where(builder.Eq{"repo_id": repoID, "id": keyID}).Get(&lockedKey)
+		if err != nil {
+			return err
+		}
+		if !has {
+			return util.NewNotExistErrorf("push mirror SSH identity does not exist [repo_id: %d, key_id: %d]", repoID, keyID)
+		}
 	}
 	return nil
 }
