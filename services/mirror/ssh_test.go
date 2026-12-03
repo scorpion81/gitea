@@ -4,6 +4,7 @@
 package mirror
 
 import (
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -94,4 +95,59 @@ func TestWithGitSSHCommand(t *testing.T) {
 			assert.Equal(t, "GIT_SSH_COMMAND=ssh -F none", entry)
 		}
 	}
+}
+
+
+func TestPushWithSSHAddressesFallsBackToNextCheckedAddress(t *testing.T) {
+	ips := []netip.Addr{
+		netip.MustParseAddr("192.0.2.10"),
+		netip.MustParseAddr("2001:db8::10"),
+	}
+	firstErr := errors.New("connection refused")
+	var attempted []netip.Addr
+
+	err := pushWithSSHAddresses(ips, func(ip netip.Addr) error {
+		attempted = append(attempted, ip)
+		if ip == ips[0] {
+			return firstErr
+		}
+		return nil
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, ips, attempted, "the second checked address should be tried after the first fails")
+}
+
+func TestPushWithSSHAddressesReturnsAllAttemptErrors(t *testing.T) {
+	ips := []netip.Addr{
+		netip.MustParseAddr("192.0.2.10"),
+		netip.MustParseAddr("2001:db8::10"),
+	}
+	firstErr := errors.New("connection refused")
+	secondErr := errors.New("connection timed out")
+
+	err := pushWithSSHAddresses(ips, func(ip netip.Addr) error {
+		if ip == ips[0] {
+			return firstErr
+		}
+		return secondErr
+	})
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, firstErr)
+	assert.ErrorIs(t, err, secondErr)
+	assert.Contains(t, err.Error(), "192.0.2.10")
+	assert.Contains(t, err.Error(), "2001:db8::10")
+}
+
+func TestPushWithSSHAddressesRejectsEmptyOrInvalidAddresses(t *testing.T) {
+	called := false
+	push := func(netip.Addr) error {
+		called = true
+		return nil
+	}
+
+	assert.Error(t, pushWithSSHAddresses(nil, push))
+	assert.Error(t, pushWithSSHAddresses([]netip.Addr{{}}, push))
+	assert.False(t, called, "invalid address lists must not start a push")
 }
