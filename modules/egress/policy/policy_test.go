@@ -190,17 +190,21 @@ func TestResolveAndCheckHostIPs(t *testing.T) {
 	policy := NewPolicy("test", Lax)
 	target := hostURL(t, "ssh://git@example.com:2222/repo.git")
 
-	t.Run("resolves once and returns deduplicated checked addresses", func(t *testing.T) {
+	t.Run("does not follow a DNS rebinding answer", func(t *testing.T) {
 		want := []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("1.1.1.1")}
 		lookupCalls := 0
 		got, err := policy.resolveAndCheckHostIPs(context.Background(), target, func(_ context.Context, network, host string) ([]netip.Addr, error) {
 			lookupCalls++
 			assert.Equal(t, "ip", network)
 			assert.Equal(t, "example.com", host)
-			return []netip.Addr{want[0], want[1], want[0]}, nil
+			if lookupCalls == 1 {
+				return []netip.Addr{want[0], want[1], want[0]}, nil
+			}
+			// A second lookup would now point at a forbidden destination.
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 		})
 		require.NoError(t, err)
-		assert.Equal(t, want, got)
+		assert.Equal(t, want, got, "only the first, checked DNS answer may be used")
 		assert.Equal(t, 1, lookupCalls, "the hostname must be resolved exactly once")
 	})
 
