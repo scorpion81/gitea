@@ -4,6 +4,8 @@
 package integration
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
 	"net"
 	"net/url"
@@ -95,6 +97,18 @@ func TestMirrorPushSSH(t *testing.T) {
 			assert.False(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
 				"SSH push must reject an unknown host key")
 
+			// A known_hosts entry for the correct host but a different key must
+			// also fail. This distinguishes strict host-key verification from
+			// merely requiring that some entry exists for the destination.
+			wrongHostPublic, _, err := ed25519.GenerateKey(rand.Reader)
+			require.NoError(t, err)
+			wrongHostSigner, err := gossh.NewSignerFromKey(wrongHostPublic)
+			require.NoError(t, err)
+			wrongHostLine := knownHost + " " + strings.TrimSpace(string(gossh.MarshalAuthorizedKey(wrongHostSigner.PublicKey()))) + "\n"
+			require.NoError(t, os.WriteFile(knownHosts, []byte(wrongHostLine), 0o600))
+			assert.False(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
+				"SSH push must reject a mismatched host key")
+
 			// HostKeyAlias replaces the lookup name entirely. Non-default
 			// ports use OpenSSH's bracketed known_hosts identity.
 			knownHost := fmt.Sprintf("[%s]:%s", host, port)
@@ -149,6 +163,23 @@ func TestMirrorPushSSH(t *testing.T) {
 			require.NoError(t, os.Remove(identityFile))
 			assert.True(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
 				"SSH push should succeed using only the selected repository identity")
+
+			// A valid but unrelated private key must not authenticate merely
+			// because the repository-scoped identity record exists.
+			wrongIdentityCiphertext, _, _, err := secret.GenerateSSHPrivateKey(
+				setting.SecretKey, "unregistered repository push mirror identity")
+			require.NoError(t, err)
+			originalCiphertext := selectedIdentity.EncryptedPrivateKey
+			selectedIdentity.EncryptedPrivateKey = wrongIdentityCiphertext
+			_, err = db.GetEngine(t.Context()).ID(selectedIdentity.ID).Cols("encrypted_private_key").Update(selectedIdentity)
+			require.NoError(t, err)
+			assert.False(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
+				"SSH push must fail authentication with an unrelated private key")
+			selectedIdentity.EncryptedPrivateKey = originalCiphertext
+			_, err = db.GetEngine(t.Context()).ID(selectedIdentity.ID).Cols("encrypted_private_key").Update(selectedIdentity)
+			require.NoError(t, err)
+			assert.True(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
+				"SSH push should succeed again after restoring the registered identity")
 
 			// Corrupting the authenticated ciphertext must fail closed instead
 			// of falling back to another identity.
