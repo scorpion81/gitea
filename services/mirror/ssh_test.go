@@ -27,6 +27,8 @@ func TestBuildPushMirrorSSHCommand(t *testing.T) {
 	assert.Contains(t, args, "HostName=203.0.113.17")
 	assert.Contains(t, args, "HostKeyAlias=git.example.com")
 	assert.Contains(t, args, "StrictHostKeyChecking=yes")
+	assert.Contains(t, args, "CheckHostIP=no")
+	assert.Contains(t, args, "VerifyHostKeyDNS=no")
 	assert.Contains(t, args, "BatchMode=yes")
 	assert.Contains(t, args, "IdentityAgent=none")
 	assert.Contains(t, args, "ProxyCommand=none")
