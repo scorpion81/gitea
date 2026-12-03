@@ -93,6 +93,10 @@ func TestMirrorPushSSH(t *testing.T) {
 			require.NoError(t, git.ManagedConfigSet(t.Context(), sourceRepo.CodeStorageRepo(), remoteConfig+".url", decoyRemote))
 			require.NoError(t, git.ManagedConfigAdd(t.Context(), sourceRepo.CodeStorageRepo(), remoteConfig+".pushurl", remote))
 
+			// HostKeyAlias replaces the lookup name entirely. Non-default
+			// ports use OpenSSH's bracketed known_hosts identity.
+			knownHost := fmt.Sprintf("[%s]:%s", host, port)
+
 			// An unknown server host key must fail closed before authentication.
 			assert.False(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
 				"SSH push must reject an unknown host key")
@@ -109,9 +113,6 @@ func TestMirrorPushSSH(t *testing.T) {
 			assert.False(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
 				"SSH push must reject a mismatched host key")
 
-			// HostKeyAlias replaces the lookup name entirely. Non-default
-			// ports use OpenSSH's bracketed known_hosts identity.
-			knownHost := fmt.Sprintf("[%s]:%s", host, port)
 			var knownHostLines []string
 			for _, hostKeyFile := range setting.SSH.ServerHostKeys {
 				keyBytes, readErr := os.ReadFile(hostKeyFile)
@@ -169,13 +170,13 @@ func TestMirrorPushSSH(t *testing.T) {
 			wrongIdentityCiphertext, _, _, err := secret.GenerateSSHPrivateKey(
 				setting.SecretKey, "unregistered repository push mirror identity")
 			require.NoError(t, err)
-			originalCiphertext := selectedIdentity.EncryptedPrivateKey
+			originalCiphertextForAuth := selectedIdentity.EncryptedPrivateKey
 			selectedIdentity.EncryptedPrivateKey = wrongIdentityCiphertext
 			_, err = db.GetEngine(t.Context()).ID(selectedIdentity.ID).Cols("encrypted_private_key").Update(selectedIdentity)
 			require.NoError(t, err)
 			assert.False(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
 				"SSH push must fail authentication with an unrelated private key")
-			selectedIdentity.EncryptedPrivateKey = originalCiphertext
+			selectedIdentity.EncryptedPrivateKey = originalCiphertextForAuth
 			_, err = db.GetEngine(t.Context()).ID(selectedIdentity.ID).Cols("encrypted_private_key").Update(selectedIdentity)
 			require.NoError(t, err)
 			assert.True(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
