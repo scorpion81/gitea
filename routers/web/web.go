@@ -1212,6 +1212,12 @@ func registerWebRoutes(m *web.Router, webAuth *AuthMiddleware) {
 			m.Post("/delete", repo_setting.DeleteDeployKey)
 		})
 
+		m.Group("/push-mirror-ssh-keys", func() {
+			m.Get("", repo_setting.PushMirrorSSHKeys)
+			m.Post("", repo_setting.PushMirrorSSHKeysPost)
+			m.Post("/delete", repo_setting.DeletePushMirrorSSHKey)
+		})
+
 		m.Group("/lfs", func() {
 			m.Get("/", repo_setting.LFSFiles)
 			m.Get("/show/{oid}", repo_setting.LFSFileGet)

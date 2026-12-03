@@ -1,0 +1,41 @@
+{{template "repo/settings/layout_head" (dict "pageClass" "repository settings")}}
+<div class="repo-setting-content">
+	<h4 class="ui top attached header">Push mirror SSH identities</h4>
+	<div class="ui attached segment">
+		<p>These keys are used for outgoing SSH push mirrors. Add the public key to the authorized keys of the remote Git hosting account. The private key is encrypted at rest and is never displayed.</p>
+		{{if .CanCreatePushMirrorSSHKey}}
+		<form class="ui form form-fetch-action" action="{{.Link}}" method="post">
+			<div class="required field">
+				<label for="ssh-identity-name">Name</label>
+				<input id="ssh-identity-name" name="name" maxlength="255" required>
+			</div>
+			<button type="submit" class="ui primary button">Generate Ed25519 identity</button>
+		</form>
+		{{else}}
+		<div class="ui warning message">Set security.SECRET_KEY in app.ini before generating SSH identities. Gitea's built-in fallback key is not suitable for encrypting new private keys.</div>
+		{{end}}
+		<div class="divider"></div>
+		{{if .PushMirrorSSHKeys}}
+			{{range .PushMirrorSSHKeys}}
+			<div class="flex-list">
+				<div class="flex-item">
+					<div class="flex-item-main">
+						<strong>{{.Name}}</strong>
+						<div class="text small">{{.Fingerprint}}</div>
+						<pre class="code-block tw-whitespace-pre-wrap tw-break-all">{{.PublicKey}}</pre>
+					</div>
+					<div class="flex-item-trailing">
+						<form class="form-fetch-action" action="{{$.Link}}/delete" method="post">
+							<input type="hidden" name="id" value="{{.ID}}">
+							<button type="submit" class="ui red button">Delete</button>
+						</form>
+					</div>
+				</div>
+			</div>
+			{{end}}
+		{{else}}
+			<p class="ui message">No SSH identities have been generated for this repository.</p>
+		{{end}}
+	</div>
+</div>
+{{template "repo/settings/layout_footer" .}}

@@ -65,3 +65,8 @@ func GetPushMirrorSSHKeysByRepoID(ctx context.Context, repoID int64) ([]*PushMir
 	}
 	return keys, nil
 }
+
+// DeletePushMirrorSSHKey deletes an identity only if it belongs to the given repository.
+func DeletePushMirrorSSHKey(ctx context.Context, repoID, keyID int64) (bool, error) {
+	return db.GetEngine(ctx).Where(builder.Eq{"repo_id": repoID, "id": keyID}).Delete(new(PushMirrorSSHKey))
+}

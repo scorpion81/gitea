@@ -57,6 +57,7 @@
 				{{end}}
 			</div>
 		</details>
+		<a class="{{if .PageIsSettingsPushMirrorSSHKeys}}active {{end}}item" href="{{.RepoLink}}/settings/push-mirror-ssh-keys">Push mirror SSH identities</a>
 		<a class="{{if .PageIsSettingsAudit}}active {{end}}item" href="{{.RepoLink}}/settings/audit_logs">
 			{{ctx.Locale.Tr "audit.title"}}
 		</a>
