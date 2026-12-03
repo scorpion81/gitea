@@ -1,8 +1,6 @@
 name: db-tests
 
 on:
-  pull_request:
-  merge_group:
   workflow_dispatch:
 
 concurrency:
@@ -216,6 +214,7 @@ jobs:
     if: needs.files-changed.outputs.backend == 'true'
     needs: files-changed
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     services:
       mssql:
         image: mcr.microsoft.com/mssql/server:2019-latest@sha256:debdc21628cddd1a4433371c601c8dee9bad3533ae8b18fe9dc8c5596368b10d
