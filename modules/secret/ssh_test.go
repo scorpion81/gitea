@@ -6,6 +6,8 @@ package secret
 import (
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestSSHPrivateKeyEncryptionRoundTrip(t *testing.T) {
@@ -74,5 +76,45 @@ func TestSSHPrivateKeyEncryptionRejectsEmptyInputs(t *testing.T) {
 	}
 	if _, err := DecryptSSHPrivateKey("", "gitea-ssh-private-key:v1:"); err == nil {
 		t.Fatal("expected empty SECRET_KEY to be rejected")
+	}
+}
+
+func TestGenerateSSHPrivateKey(t *testing.T) {
+	const secretKey = "test-secret-key"
+
+	encrypted, publicKey, fingerprint, err := GenerateSSHPrivateKey(secretKey, "gitea-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(encrypted, "OPENSSH PRIVATE KEY") {
+		t.Fatal("encrypted private key contains plaintext PEM data")
+	}
+	if !strings.HasPrefix(publicKey, "ssh-ed25519 ") {
+		t.Fatalf("expected an Ed25519 public key, got %q", publicKey)
+	}
+
+	decrypted, err := DecryptSSHPrivateKey(secretKey, encrypted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.ParsePrivateKey([]byte(decrypted))
+	if err != nil {
+		t.Fatalf("generated private key cannot be parsed: %v", err)
+	}
+	parsedPublicKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(publicKey))
+	if err != nil {
+		t.Fatalf("generated public key cannot be parsed: %v", err)
+	}
+	if string(signer.PublicKey().Marshal()) != string(parsedPublicKey.Marshal()) {
+		t.Fatal("generated public and private keys do not match")
+	}
+	if got := ssh.FingerprintSHA256(parsedPublicKey); got != fingerprint {
+		t.Fatalf("fingerprint mismatch: got %q, want %q", fingerprint, got)
+	}
+}
+
+func TestGenerateSSHPrivateKeyRejectsMissingSecretKey(t *testing.T) {
+	if _, _, _, err := GenerateSSHPrivateKey("", "gitea-test"); err == nil {
+		t.Fatal("expected key generation without configured SECRET_KEY to fail")
 	}
 }

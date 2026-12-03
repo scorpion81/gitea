@@ -6,12 +6,16 @@ package secret
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"strings"
+
+	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -84,4 +88,36 @@ func DecryptSSHPrivateKey(secretKey, encrypted string) (string, error) {
 		return "", fmt.Errorf("authenticate SSH private key ciphertext: %w", err)
 	}
 	return string(plaintext), nil
+}
+
+// GenerateSSHPrivateKey creates an Ed25519 SSH key pair and stores only the
+// authenticated-encrypted OpenSSH private key. The public key and SHA-256
+// fingerprint are returned for display and registration at the remote host.
+func GenerateSSHPrivateKey(secretKey, comment string) (encryptedPrivateKey, publicKey, fingerprint string, err error) {
+	if secretKey == "" {
+		return "", "", "", fmt.Errorf("cannot generate SSH identity without configured SECRET_KEY")
+	}
+
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", "", "", fmt.Errorf("generate Ed25519 SSH key: %w", err)
+	}
+	signer, err := ssh.NewSignerFromKey(privateKey)
+	if err != nil {
+		return "", "", "", fmt.Errorf("create SSH signer: %w", err)
+	}
+	privateKeyPEM, err := ssh.MarshalPrivateKey(privateKey, strings.TrimSpace(comment))
+	if err != nil {
+		return "", "", "", fmt.Errorf("marshal OpenSSH private key: %w", err)
+	}
+	privateKeyBytes := pem.EncodeToMemory(privateKeyPEM)
+	if len(privateKeyBytes) == 0 {
+		return "", "", "", fmt.Errorf("encode OpenSSH private key")
+	}
+	encryptedPrivateKey, err = EncryptSSHPrivateKey(secretKey, string(privateKeyBytes))
+	if err != nil {
+		return "", "", "", err
+	}
+
+	return encryptedPrivateKey, string(ssh.MarshalAuthorizedKey(signer.PublicKey())), ssh.FingerprintSHA256(signer.PublicKey()), nil
 }

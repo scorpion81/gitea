@@ -57,6 +57,7 @@ func checkHostList(key, hostList string, isBlockList bool) {
 var (
 	InstallLock                        bool
 	SecretKey                          string
+	SecretKeyIsSet                     bool
 	InternalToken                      string // internal access token
 	LogInRememberDays                  int
 	CookieRememberName                 string
@@ -144,6 +145,7 @@ func loadSecurityFrom(rootCfg ConfigProvider) {
 	sec := rootCfg.Section("security")
 	LogInRememberDays = sec.Key("LOGIN_REMEMBER_DAYS").MustInt(31)
 	SecretKey = loadSecret(sec, "SECRET_KEY_URI", "SECRET_KEY")
+	SecretKeyIsSet = SecretKey != ""
 	if SecretKey == "" {
 		// FIXME: https://github.com/go-gitea/gitea/issues/16832
 		// Until it supports rotating an existing secret key, we shouldn't move users off of the widely used default value
