@@ -39,6 +39,15 @@ func TestPushMirrorSSHKeyRepositoryScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, keys, found)
 
-	_, err = db.GetEngine(t.Context()).Delete(&repo_model.PushMirrorSSHKey{ID: key.ID, RepoID: 1})
+	mirror := &repo_model.PushMirror{RepoID: 1, RemoteName: "uses-backup-key", SSHKeyID: key.ID}
+	require.NoError(t, db.Insert(t.Context(), mirror))
+
+	_, err = repo_model.DeletePushMirrorSSHKey(t.Context(), 1, key.ID)
+	require.ErrorIs(t, err, repo_model.ErrPushMirrorSSHKeyInUse)
+
+	mirror.SSHKeyID = 0
+	require.NoError(t, repo_model.UpdatePushMirrorSettings(t.Context(), 1, mirror))
+	deleted, err := repo_model.DeletePushMirrorSSHKey(t.Context(), 1, key.ID)
 	require.NoError(t, err)
+	assert.EqualValues(t, 1, deleted)
 }
