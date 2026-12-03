@@ -23,7 +23,7 @@ func TestUpdatePushMirrorSettings(t *testing.T) {
 		RemoteName: "test-update-settings",
 		Interval:   time.Hour,
 	}
-	_, err := db.Insert(t.Context(), mirror)
+	err := db.Insert(t.Context(), mirror)
 	assert.NoError(t, err)
 
 	mirror.Interval = 2 * time.Hour
