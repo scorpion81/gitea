@@ -85,10 +85,9 @@ func TestMirrorPushSSH(t *testing.T) {
 			assert.False(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
 				"SSH push must reject an unknown host key")
 
-			// HostKeyAlias replaces the lookup name entirely, including the
-			// normal non-default-port decoration. Therefore known_hosts must
-			// contain the plain alias, not [host]:port.
-			knownHost := host
+			// HostKeyAlias replaces the lookup name entirely. Non-default
+			// ports use OpenSSH's bracketed known_hosts identity.
+			knownHost := fmt.Sprintf("[%s]:%s", host, port)
 			var knownHostLines []string
 			for _, hostKeyFile := range setting.SSH.ServerHostKeys {
 				keyBytes, readErr := os.ReadFile(hostKeyFile)
