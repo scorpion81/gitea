@@ -4,6 +4,7 @@
 package mirror
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -100,4 +101,26 @@ func withGitSSHCommand(env []string, command string) []string {
 // isolated SSH command installed for this Git process only.
 func pushMirrorSSHEnvironment(command string) []string {
 	return withGitSSHCommand(os.Environ(), command)
+}
+
+
+// pushWithSSHAddresses retries a push only against addresses that were already
+// resolved and approved by the egress policy. It never performs DNS resolution.
+func pushWithSSHAddresses(ips []netip.Addr, push func(netip.Addr) error) error {
+	if len(ips) == 0 {
+		return fmt.Errorf("no checked SSH destination addresses")
+	}
+
+	var attemptErrors []error
+	for _, ip := range ips {
+		if !ip.IsValid() || ip.Zone() != "" {
+			return fmt.Errorf("invalid checked SSH destination address %q", ip)
+		}
+		if err := push(ip); err != nil {
+			attemptErrors = append(attemptErrors, fmt.Errorf("SSH push via %s failed: %w", ip, err))
+			continue
+		}
+		return nil
+	}
+	return errors.Join(attemptErrors...)
 }
