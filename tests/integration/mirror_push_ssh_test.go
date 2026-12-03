@@ -114,7 +114,7 @@ func TestMirrorPushSSH(t *testing.T) {
 			sshConfig.Env = append(os.Environ(), "HOME="+setting.Git.HomePath)
 			sshConfigOutput, sshConfigErr := sshConfig.CombinedOutput()
 			require.NoError(t, sshConfigErr, "ssh -G should resolve the isolated SSH configuration: %s", sshConfigOutput)
-			for _, line := range strings.Split(string(sshConfigOutput), "\\n") {
+			for _, line := range strings.Split(string(sshConfigOutput), "\n") {
 				if strings.HasPrefix(line, "userknownhostsfile ") {
 					t.Logf("OpenSSH effective known-hosts setting: %s", line)
 				}
