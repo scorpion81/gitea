@@ -1,9 +1,6 @@
 name: db-tests
 
 on:
-  push:
-    branches:
-      - feature/ssh-push-mirror-dns
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -108,7 +105,6 @@ jobs:
         run: GITEA_TEST_DATABASE=sqlite make test-integration
         timeout-minutes: 50
         env:
-          # sqlite driver can contain large amount of Golang code, so don't use race detector for it, otherwise, extremely slow
           GOTEST_FLAGS: -timeout=40m
           TAGS: bindata
 
@@ -130,12 +126,12 @@ jobs:
       meilisearch:
         image: getmeili/meilisearch:v1@sha256:88f2a08eb9532cc54a60d8fd014a23bf5cfda33d0c01ecbbaca9b4b463e17466
         env:
-          MEILI_ENV: development # disable auth
+          MEILI_ENV: development
         ports:
           - "7700:7700"
       redis:
         image: redis:8@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
-        options: >- # wait until redis has started
+        options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
           --health-timeout 3s
@@ -149,7 +145,7 @@ jobs:
           RUSTFS_SECRET_KEY: 12345678
         ports:
           - "9000:9000"
-      devstoreaccount1.azurite.local: # https://github.com/Azure/Azurite/issues/1583
+      devstoreaccount1.azurite.local:
         image: mcr.microsoft.com/azure-storage/azurite:latest@sha256:a60e44b56e24a6fdd7c13c3e05c2009fa1e6111f0092fdf92f8793b2dda0bfe5
         ports:
           - 10000:10000
@@ -176,7 +172,6 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        # the bitnami mysql image has more options than the official one, it's easier to customize
         image: bitnamilegacy/mysql:8.4@sha256:7089d796fc9b4629a628bd445e4afabe607351ee665444c3197bdeaed812ea65
         env:
           ALLOW_EMPTY_PASSWORD: true
@@ -230,7 +225,7 @@ jobs:
           SA_PASSWORD: MwantsaSecurePassword1
         ports:
           - "1433:1433"
-      devstoreaccount1.azurite.local: # https://github.com/Azure/Azurite/issues/1583
+      devstoreaccount1.azurite.local:
         image: mcr.microsoft.com/azure-storage/azurite:latest@sha256:a60e44b56e24a6fdd7c13c3e05c2009fa1e6111f0092fdf92f8793b2dda0bfe5
         ports:
           - 10000:10000
