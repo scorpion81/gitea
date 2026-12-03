@@ -76,6 +76,30 @@ func TestMigrateWhiteBlocklist(t *testing.T) {
 	setting.ImportLocalPaths = old
 }
 
+func TestPushMirrorSSHURLAllowed(t *testing.T) {
+	defer test.MockVariableValue(&setting.Migrations.AllowedHostList, "")()
+	defer test.MockVariableValue(&setting.Migrations.BlockedHostList, "")()
+
+	assert.NoError(t, IsPushMirrorURLAllowed("ssh://git@8.8.8.8:22/team/repo.git", nil))
+	scpAddress, err := git.ParseRemoteAddr("git@8.8.8.8:team/repo.git", "", "")
+	assert.NoError(t, err)
+	assert.Equal(t, "ssh://git@8.8.8.8:22/team/repo.git", scpAddress)
+	assert.NoError(t, IsPushMirrorURLAllowed(scpAddress, nil))
+
+	assert.Error(t, IsPushMirrorURLAllowed("ssh://git@example.com/team/repo.git", nil))
+	assert.Error(t, IsPushMirrorURLAllowed("ssh://8.8.8.8/team/repo.git", nil))
+	assert.Error(t, IsPushMirrorURLAllowed("ssh://git@192.0.2.1:22/team/repo.git", nil))
+	assert.Error(t, IsPushMirrorURLAllowed("ssh://git@127.0.0.1:22/team/repo.git", nil))
+
+	restore := test.MockVariableValue(&setting.Migrations.AllowedHostList, "loopback")
+	assert.NoError(t, IsPushMirrorURLAllowed("ssh://git@127.0.0.1:22/team/repo.git", nil))
+	restore()
+
+	restore = test.MockVariableValue(&setting.Migrations.BlockedHostList, "8.8.8.8")
+	assert.Error(t, IsPushMirrorURLAllowed("ssh://git@8.8.8.8:22/team/repo.git", nil))
+	restore()
+}
+
 func TestIsMigrateURLAllowedForServiceLocalPath(t *testing.T) {
 	defer test.MockVariableValue(&setting.ImportLocalPaths, true)()
 	admin := &user_model.User{IsAdmin: true}
