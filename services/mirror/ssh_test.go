@@ -55,7 +55,7 @@ func TestBuildPushMirrorSSHCommandIPv6(t *testing.T) {
 	checkedIP := netip.MustParseAddr("2001:4860:4860::8888")
 	sshDir := t.TempDir()
 	knownHostsPath := filepath.Join(sshDir, "known_hosts")
-	command, err := buildPushMirrorSSHCommand("ssh://git@[git.example.com]:2222/team/repo.git", checkedIP, sshDir, knownHostsPath)
+	command, err := buildPushMirrorSSHCommand("ssh://git@git.example.com:2222/team/repo.git", checkedIP, sshDir, knownHostsPath)
 	require.NoError(t, err)
 
 	args, err := shellquote.Split(command)
