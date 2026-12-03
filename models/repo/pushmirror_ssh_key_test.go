@@ -56,11 +56,6 @@ func TestPushMirrorSSHKeyRepositoryScope(t *testing.T) {
 func TestPushMirrorSSHKeyConcurrentCreateAndDelete(t *testing.T) {
 	require.NoError(t, unittest.PrepareTestDatabase())
 
-	type operationResult struct {
-		deleted int64
-		err     error
-	}
-
 	// Race creation against deletion repeatedly. Either operation may win, or
 	// SQLite may reject one transaction because the other holds a write lock.
 	// What must never happen is a push mirror referencing a deleted identity.
