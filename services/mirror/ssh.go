@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	giturl "gitea.dev/modules/git/url"
@@ -38,13 +39,27 @@ func buildPushMirrorSSHCommand(remoteURL string, checkedIP netip.Addr, sshDir, k
 		return "", fmt.Errorf("SSH push-mirror URL has no host")
 	}
 
+	// OpenSSH uses a distinct known_hosts identity for non-default ports.
+	// Keep the conventional bare hostname for port 22, and use the
+	// bracketed known_hosts form for every other port.
+	hostKeyAlias := host
+	if port := remote.Port(); port != "" {
+		portNumber, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || portNumber == 0 {
+			return "", fmt.Errorf("invalid SSH push-mirror port %q", port)
+		}
+		if portNumber != 22 {
+			hostKeyAlias = fmt.Sprintf("[%s]:%d", host, portNumber)
+		}
+	}
+
 	args := []string{
 		"ssh",
 		"-F", "none",
 		"-o", "BatchMode=yes",
 		"-o", "CanonicalizeHostname=no",
 		"-o", "HostName=" + checkedIP.String(),
-		"-o", "HostKeyAlias=" + host,
+		"-o", "HostKeyAlias=" + hostKeyAlias,
 		"-o", "UserKnownHostsFile=" + knownHostsPath,
 		"-o", "StrictHostKeyChecking=yes",
 		"-o", "CheckHostIP=no",
