@@ -4,6 +4,8 @@
 package policy
 
 import (
+	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -181,4 +183,54 @@ func TestDialPort(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, dialPort(u), rawURL)
 	}
+}
+
+
+func TestResolveAndCheckHostIPs(t *testing.T) {
+	policy := NewPolicy("test", Lax)
+	target := hostURL(t, "ssh://git@example.com:2222/repo.git")
+
+	t.Run("returns deduplicated checked addresses", func(t *testing.T) {
+		want := []netip.Addr{netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("8.8.8.8")}
+		// Documentation ranges are restricted by policy, so use public addresses.
+		want = []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("1.1.1.1")}
+		got, err := policy.resolveAndCheckHostIPs(context.Background(), target, func(_ context.Context, network, host string) ([]netip.Addr, error) {
+			assert.Equal(t, "ip", network)
+			assert.Equal(t, "example.com", host)
+			return []netip.Addr{want[0], want[1], want[0]}, nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("rejects if any resolved address is forbidden", func(t *testing.T) {
+		_, err := policy.resolveAndCheckHostIPs(context.Background(), target, func(context.Context, string, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("127.0.0.1")}, nil
+		})
+		require.Error(t, err)
+	})
+
+	t.Run("fails closed on resolver error", func(t *testing.T) {
+		_, err := policy.resolveAndCheckHostIPs(context.Background(), target, func(context.Context, string, string) ([]netip.Addr, error) {
+			return nil, errors.New("DNS unavailable")
+		})
+		require.ErrorContains(t, err, "DNS unavailable")
+	})
+
+	t.Run("fails closed on empty answer", func(t *testing.T) {
+		_, err := policy.resolveAndCheckHostIPs(context.Background(), target, func(context.Context, string, string) ([]netip.Addr, error) {
+			return nil, nil
+		})
+		require.ErrorContains(t, err, "no addresses returned")
+	})
+
+	t.Run("checks IP literals without DNS", func(t *testing.T) {
+		ipTarget := hostURL(t, "ssh://git@8.8.8.8:2222/repo.git")
+		got, err := policy.resolveAndCheckHostIPs(context.Background(), ipTarget, func(context.Context, string, string) ([]netip.Addr, error) {
+			t.Fatal("IP literal must not trigger DNS lookup")
+			return nil, nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []netip.Addr{netip.MustParseAddr("8.8.8.8")}, got)
+	})
 }
