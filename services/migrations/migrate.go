@@ -101,7 +101,8 @@ func parsePushMirrorSSHURL(remoteURL string) (*giturl.GitURL, error) {
 	}
 
 	host := parsed.Hostname()
-	if host == "" || strings.Contains(host, "%") || parsed.User == nil || parsed.User.Username() == "" {
+	if host == "" || strings.Contains(host, "%") || parsed.User == nil ||
+		!isValidPushMirrorSSHUsername(parsed.User.Username()) {
 		return nil, &git.ErrInvalidCloneAddr{
 			Host:               host,
 			IsProtocolInvalid:  true,
@@ -121,6 +122,25 @@ func parsePushMirrorSSHURL(remoteURL string) (*giturl.GitURL, error) {
 		}
 	}
 	return parsed, nil
+}
+
+// isValidPushMirrorSSHUsername accepts conservative SSH account names only.
+// This keeps URL userinfo from carrying passwords, whitespace, control characters,
+// or shell-significant characters into Git's SSH transport.
+func isValidPushMirrorSSHUsername(username string) bool {
+	if username == "" {
+		return false
+	}
+	for i, r := range username {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
+			continue
+		}
+		if i > 0 && (r == '.' || r == '-') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // ResolvePushMirrorSSHHost resolves an SSH push-mirror destination once and checks
