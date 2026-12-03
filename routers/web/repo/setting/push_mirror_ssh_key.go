@@ -4,6 +4,7 @@
 package setting
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -65,6 +66,10 @@ func PushMirrorSSHKeysPost(ctx *context.Context) {
 // DeletePushMirrorSSHKey removes an identity belonging to the current repository.
 func DeletePushMirrorSSHKey(ctx *context.Context) {
 	_, err := repo_model.DeletePushMirrorSSHKey(ctx, ctx.Repo.Repository.ID, ctx.FormInt64("id"))
+	if errors.Is(err, repo_model.ErrPushMirrorSSHKeyInUse) {
+		ctx.JSONError("This SSH identity is assigned to a push mirror. Select another identity before deleting it.")
+		return
+	}
 	if err != nil {
 		ctx.ServerErrorAuto(err)
 		return
