@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"path/filepath"
 	"regexp"
 	"sync"
@@ -164,6 +165,7 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 		// the mirror was added. For SSH, retain the exact checked IP and pass it
 		// to OpenSSH so it does not resolve the hostname a second time.
 		var pushEnv []string
+		var pushSSH func() error
 		switch remoteURL.URL.Scheme {
 		case "http", "https", "git":
 			if err := migrations.IsPushMirrorURLAllowed(remoteURL.String(), nil); err != nil {
@@ -177,11 +179,23 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 			if len(checkedIPs) == 0 {
 				return fmt.Errorf("remote address is not allowed: no checked SSH addresses returned")
 			}
-			sshCommand, err := buildPushMirrorSSHCommand(remoteURL.String(), checkedIPs[0], filepath.Join(setting.Git.HomePath, ".ssh"), filepath.Join(setting.Git.HomePath, ".ssh", "known_hosts"))
-			if err != nil {
-				return fmt.Errorf("build SSH push command: %w", err)
+			pushSSH = func() error {
+				return pushWithSSHAddresses(checkedIPs, func(checkedIP netip.Addr) error {
+					sshCommand, err := buildPushMirrorSSHCommand(remoteURL.String(), checkedIP, filepath.Join(setting.Git.HomePath, ".ssh"), filepath.Join(setting.Git.HomePath, ".ssh", "known_hosts"))
+					if err != nil {
+						return fmt.Errorf("build SSH push command for %s: %w", checkedIP, err)
+					}
+					pushEnv = pushMirrorSSHEnvironment(sshCommand)
+					return git.PushToExternal(ctx, storageRepo, git.PushOptions{
+						Remote:        m.RemoteName,
+						Force:         true,
+						Mirror:        true,
+						MirrorExclude: excludeRefs,
+						Env:           pushEnv,
+						Timeout:       timeout,
+					})
+				})
 			}
-			pushEnv = pushMirrorSSHEnvironment(sshCommand)
 		}
 
 		if setting.LFS.StartServer && remoteURL.URL.Scheme != "ssh" {
@@ -203,6 +217,13 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 		}
 
 		log.Trace("Pushing mirror %d repo %s to remote %s", m.ID, storageRepo.LogString(), m.RemoteName)
+
+		if pushSSH != nil {
+			if err := pushSSH(); err != nil {
+				return fmt.Errorf("PushToExternal failed: %w", err)
+			}
+			return nil
+		}
 
 		if err := git.PushToExternal(ctx, storageRepo, git.PushOptions{
 			Remote:        m.RemoteName,
