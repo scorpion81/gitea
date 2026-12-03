@@ -12,7 +12,9 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	repo_model "gitea.dev/models/repo"
 	system_model "gitea.dev/models/system"
@@ -91,11 +93,49 @@ func IsMigrateURLAllowed(remoteURL string, doer *user_model.User) error {
 	return nil
 }
 
-// IsPushMirrorURLAllowed checks a push-mirror destination. SSH is deliberately
-// restricted to IP literals for now: unlike HTTP, the external git/ssh process
-// does not use the migration policy's dial-time guard. Using an IP literal
-// makes the address checked here the address OpenSSH will connect to, avoiding
-// a DNS rebinding/TOCTOU gap in this prototype.
+// ResolvePushMirrorSSHHost resolves an SSH push-mirror destination once and checks
+// every returned address against the migration egress policy. Callers must use
+// one of the returned addresses for the SSH connection; resolving the hostname
+// again would reintroduce a DNS rebinding/TOCTOU gap.
+func ResolvePushMirrorSSHHost(ctx context.Context, remoteURL string) ([]netip.Addr, error) {
+	parsed, err := giturl.ParseGitURL(remoteURL)
+	if err != nil || parsed.Scheme != "ssh" {
+		return nil, &git.ErrInvalidCloneAddr{IsURLError: true, Host: remoteURL}
+	}
+
+	host := parsed.Hostname()
+	if host == "" || strings.Contains(host, "%") || parsed.User == nil || parsed.User.Username() == "" {
+		return nil, &git.ErrInvalidCloneAddr{
+			Host:               host,
+			IsProtocolInvalid:  true,
+			IsPermissionDenied: true,
+			IsURLError:         true,
+		}
+	}
+	if port := parsed.Port(); port != "" {
+		n, parseErr := strconv.ParseUint(port, 10, 16)
+		if parseErr != nil || n == 0 {
+			return nil, &git.ErrInvalidCloneAddr{
+				Host:               host,
+				IsProtocolInvalid:  true,
+				IsPermissionDenied: true,
+				IsURLError:         true,
+			}
+		}
+	}
+
+	resolveCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	ips, err := egress.NewMigrationPolicy().ResolveAndCheckHostIPs(resolveCtx, parsed.URL)
+	if err != nil {
+		return nil, &git.ErrInvalidCloneAddr{Host: host, IsPermissionDenied: true}
+	}
+	return ips, nil
+}
+
+// IsPushMirrorURLAllowed checks a push-mirror destination. SSH hosts are
+// resolved once and every returned address must pass the egress policy.
 func IsPushMirrorURLAllowed(remoteURL string, doer *user_model.User) error {
 	parsed, err := giturl.ParseGitURL(remoteURL)
 	if err != nil {
@@ -106,21 +146,8 @@ func IsPushMirrorURLAllowed(remoteURL string, doer *user_model.User) error {
 		return IsMigrateURLAllowed(remoteURL, doer)
 	}
 
-	host := parsed.Hostname()
-	ip, err := netip.ParseAddr(host)
-	if err != nil || ip.Zone() != "" || parsed.Port() == "" || parsed.User == nil || parsed.User.Username() == "" {
-		return &git.ErrInvalidCloneAddr{
-			Host:               host,
-			IsProtocolInvalid:  true,
-			IsPermissionDenied: true,
-			IsURLError:         true,
-		}
-	}
-
-	if err := egress.NewMigrationPolicy().CheckHostIPs(parsed.URL); err != nil {
-		return &git.ErrInvalidCloneAddr{Host: host, IsPermissionDenied: true}
-	}
-	return nil
+	_, err = ResolvePushMirrorSSHHost(context.Background(), remoteURL)
+	return err
 }
 
 // MigrateRepository migrate repository according MigrateOptions
