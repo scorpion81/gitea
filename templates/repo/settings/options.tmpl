@@ -258,6 +258,18 @@
 											<div class="field">
 												<label for="push_mirror_address">{{ctx.Locale.Tr "repo.settings.mirror_settings.push_mirror.remote_url"}}</label>
 												<input id="push_mirror_address" name="push_mirror_address" required>
+												{{if .PushMirrorSSHKeys}}
+												<div class="field">
+													<label for="push_mirror_ssh_key_id">SSH identity</label>
+													<select id="push_mirror_ssh_key_id" name="push_mirror_ssh_key_id">
+														<option value="0">Use existing Gitea SSH configuration</option>
+														{{range .PushMirrorSSHKeys}}
+															<option value="{{.ID}}">{{.Name}} ({{.Fingerprint}})</option>
+														{{end}}
+													</select>
+													<p class="help">Select a repository-scoped key for this SSH push mirror. The selected key is used only for this mirror.</p>
+												</div>
+												{{end}}
 												<p class="help">{{ctx.Locale.Tr "repo.mirror_address_desc"}}</p>
 											</div>
 											<details class="ui optional field">

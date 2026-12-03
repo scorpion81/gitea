@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"gitea.dev/modules/process"
 	"gitea.dev/modules/repository"
 	"gitea.dev/modules/setting"
+	"gitea.dev/modules/secret"
 	"gitea.dev/modules/timeutil"
 	"gitea.dev/modules/util"
 	"gitea.dev/services/audit"
@@ -176,6 +178,7 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 		// the mirror was added. For SSH, retain the exact checked IP and pass it
 		// to OpenSSH so it does not resolve the hostname a second time.
 		var checkedIPs []netip.Addr
+		var selectedIdentityPath string
 		switch remoteURL.URL.Scheme {
 		case "http", "https", "git":
 			if err := migrations.IsPushMirrorURLAllowed(remoteURL.String(), nil); err != nil {
@@ -203,6 +206,43 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 			}
 		default:
 			return fmt.Errorf("unsupported push mirror URL scheme %q", remoteURL.URL.Scheme)
+		}
+
+		if m.SSHKeyID != 0 {
+			if remoteURL.URL.Scheme != "ssh" {
+				return fmt.Errorf("an SSH identity can only be used with an SSH push-mirror URL")
+			}
+			identity, err := repo_model.GetPushMirrorSSHKeyByID(ctx, m.RepoID, m.SSHKeyID)
+			if err != nil {
+				return fmt.Errorf("load selected push-mirror SSH identity: %w", err)
+			}
+			if !setting.SecretKeyIsSet || setting.SecretKey == "" {
+				return fmt.Errorf("cannot use push-mirror SSH identity without configured SECRET_KEY")
+			}
+			privateKey, err := secret.DecryptSSHPrivateKey(setting.SecretKey, identity.EncryptedPrivateKey)
+			if err != nil {
+				return fmt.Errorf("decrypt selected push-mirror SSH identity: %w", err)
+			}
+			identityFile, err := os.CreateTemp("", "gitea-push-mirror-ssh-*")
+			if err != nil {
+				return fmt.Errorf("create temporary SSH identity file: %w", err)
+			}
+			selectedIdentityPath = identityFile.Name()
+			if _, err := identityFile.WriteString(privateKey); err != nil {
+					_ = identityFile.Close()
+					_ = os.Remove(selectedIdentityPath)
+					return fmt.Errorf("write temporary SSH identity file: %w", err)
+			}
+			if err := identityFile.Chmod(0o600); err != nil {
+				_ = identityFile.Close()
+				_ = os.Remove(selectedIdentityPath)
+				return fmt.Errorf("secure temporary SSH identity file: %w", err)
+			}
+			if err := identityFile.Close(); err != nil {
+				_ = os.Remove(selectedIdentityPath)
+				return fmt.Errorf("close temporary SSH identity file: %w", err)
+			}
+			defer os.Remove(selectedIdentityPath)
 		}
 
 		// Use a fresh temporary remote with only the URL checked above. This
@@ -237,7 +277,7 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 		if remoteURL.URL.Scheme == "ssh" {
 			pushSSH = func() error {
 				return pushWithSSHAddresses(checkedIPs, func(checkedIP netip.Addr) error {
-					sshCommand, err := buildPushMirrorSSHCommand(remoteURL.String(), checkedIP, filepath.Join(setting.Git.HomePath, ".ssh"), filepath.Join(setting.Git.HomePath, ".ssh", "known_hosts"))
+					sshCommand, err := buildPushMirrorSSHCommandWithIdentity(remoteURL.String(), checkedIP, filepath.Join(setting.Git.HomePath, ".ssh"), filepath.Join(setting.Git.HomePath, ".ssh", "known_hosts"), selectedIdentityPath)
 					if err != nil {
 						return fmt.Errorf("build SSH push command for %s: %w", checkedIP, err)
 					}

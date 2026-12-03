@@ -107,6 +107,12 @@ func Settings(ctx *context.Context) {
 		return
 	}
 	ctx.Data["PushMirrors"] = pushMirrors
+	pushMirrorSSHKeys, err := repo_model.GetPushMirrorSSHKeysByRepoID(ctx, ctx.Repo.Repository.ID)
+	if err != nil {
+		ctx.ServerErrorAuto(err)
+		return
+	}
+	ctx.Data["PushMirrorSSHKeys"] = pushMirrorSSHKeys
 
 	repo_router.PrepareBranchList(ctx)
 	if ctx.Written() {
@@ -476,6 +482,17 @@ func handleSettingsPostPushMirrorAdd(ctx *context.Context) {
 		return
 	}
 
+	if form.PushMirrorSSHKeyID != 0 {
+		if address.Scheme != "ssh" {
+			ctx.JSONErrorWithField("An SSH identity can only be selected for an SSH push-mirror URL.", "PushMirrorSSHKeyID")
+			return
+		}
+		if _, err := repo_model.GetPushMirrorSSHKeyByID(ctx, repo.ID, form.PushMirrorSSHKeyID); err != nil {
+			ctx.JSONErrorWithField("The selected SSH identity does not belong to this repository.", "PushMirrorSSHKeyID")
+			return
+		}
+	}
+
 	remoteSuffix := util.CryptoRandomString(10)
 
 	remoteAddress, err := util.SanitizeURL(form.PushMirrorAddress)
@@ -491,6 +508,7 @@ func handleSettingsPostPushMirrorAdd(ctx *context.Context) {
 		SyncOnCommit:  form.PushMirrorSyncOnCommit,
 		Interval:      interval,
 		RemoteAddress: remoteAddress,
+		SSHKeyID:      form.PushMirrorSSHKeyID,
 	}
 	if err := db.Insert(ctx, m); err != nil {
 		ctx.ServerErrorAuto(err)

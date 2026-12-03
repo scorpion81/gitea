@@ -23,6 +23,10 @@ import (
 // connection to the address already checked by the egress policy, while
 // HostKeyAlias keeps host-key verification tied to the original host.
 func buildPushMirrorSSHCommand(remoteURL string, checkedIP netip.Addr, sshDir, knownHostsPath string) (string, error) {
+	return buildPushMirrorSSHCommandWithIdentity(remoteURL, checkedIP, sshDir, knownHostsPath, "")
+}
+
+func buildPushMirrorSSHCommandWithIdentity(remoteURL string, checkedIP netip.Addr, sshDir, knownHostsPath, identityFile string) (string, error) {
 	if !checkedIP.IsValid() || checkedIP.Zone() != "" {
 		return "", fmt.Errorf("invalid checked SSH destination address")
 	}
@@ -68,20 +72,29 @@ func buildPushMirrorSSHCommand(remoteURL string, checkedIP netip.Addr, sshDir, k
 		"-o", "IdentityFile=none",
 	}
 
-	// Only pass identity files that exist. Besides avoiding OpenSSH warnings,
-	// IdentityFile=none above prevents implicit identities from the account's
-	// real home directory from being considered.
-	for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa", "id_ed25519_sk", "id_ecdsa_sk"} {
-		path := filepath.Join(sshDir, name)
-		info, err := os.Stat(path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return "", fmt.Errorf("stat SSH identity file %q: %w", path, err)
+	if identityFile != "" {
+		if !filepath.IsAbs(identityFile) {
+			return "", fmt.Errorf("selected SSH identity path must be absolute")
 		}
-		if info.Mode().IsRegular() {
-			args = append(args, "-i", path)
+		info, err := os.Stat(identityFile)
+		if err != nil {
+			return "", fmt.Errorf("stat selected SSH identity file %q: %w", identityFile, err)
+		}
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("selected SSH identity path %q is not a regular file", identityFile)
+		}
+		args = append(args, "-i", identityFile)
+	} else {
+		// Only pass identity files that exist. IdentityFile=none above prevents
+		// implicit identities from the account's real home directory.
+		for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa", "id_ed25519_sk", "id_ecdsa_sk"} {
+			path := filepath.Join(sshDir, name)
+			info, err := os.Stat(path)
+			if err != nil {
+				if os.IsNotExist(err) { continue }
+				return "", fmt.Errorf("stat SSH identity file %q: %w", path, err)
+			}
+			if info.Mode().IsRegular() { args = append(args, "-i", path) }
 		}
 	}
 
