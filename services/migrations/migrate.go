@@ -97,7 +97,7 @@ func IsMigrateURLAllowed(remoteURL string, doer *user_model.User) error {
 // every returned address against the migration egress policy. Callers must use
 // one of the returned addresses for the SSH connection; resolving the hostname
 // again would reintroduce a DNS rebinding/TOCTOU gap.
-func ResolvePushMirrorSSHHost(ctx context.Context, remoteURL string) ([]netip.Addr, error) {
+func parsePushMirrorSSHURL(remoteURL string) (*giturl.GitURL, error) {
 	parsed, err := giturl.ParseGitURL(remoteURL)
 	if err != nil || parsed.Scheme != "ssh" {
 		return nil, &git.ErrInvalidCloneAddr{IsURLError: true, Host: remoteURL}
@@ -123,13 +123,21 @@ func ResolvePushMirrorSSHHost(ctx context.Context, remoteURL string) ([]netip.Ad
 			}
 		}
 	}
+	return parsed, nil
+}
+
+func ResolvePushMirrorSSHHost(ctx context.Context, remoteURL string) ([]netip.Addr, error) {
+	parsed, err := parsePushMirrorSSHURL(remoteURL)
+	if err != nil {
+		return nil, err
+	}
 
 	resolveCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	ips, err := egress.NewMigrationPolicy().ResolveAndCheckHostIPs(resolveCtx, parsed.URL)
 	if err != nil {
-		return nil, &git.ErrInvalidCloneAddr{Host: host, IsPermissionDenied: true}
+		return nil, &git.ErrInvalidCloneAddr{Host: parsed.Hostname(), IsPermissionDenied: true}
 	}
 	return ips, nil
 }
