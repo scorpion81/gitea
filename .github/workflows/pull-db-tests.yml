@@ -1,6 +1,9 @@
 name: db-tests
 
 on:
+  push:
+    branches:
+      - feature/ssh-push-mirror-dns
   pull_request:
   merge_group:
   workflow_dispatch:
