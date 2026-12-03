@@ -13,6 +13,18 @@
 			<label for="push-mirror-edit-interval">{{ctx.Locale.Tr "repo.mirror_interval" .MinimumMirrorInterval}}</label>
 			<input id="push-mirror-edit-interval" name="push_mirror_interval" class="tw-w-auto">
 		</div>
+		{{if .PushMirrorSSHKeys}}
+		<div class="field">
+			<label for="push-mirror-edit-ssh-key-id">SSH identity</label>
+			<select id="push-mirror-edit-ssh-key-id" name="push_mirror_ssh_key_id">
+				<option value="0">Use existing Gitea SSH configuration</option>
+				{{range .PushMirrorSSHKeys}}
+					<option value="{{.ID}}">{{.Name}} ({{.Fingerprint}})</option>
+				{{end}}
+			</select>
+			<p class="help">Choose the repository-scoped identity used by this SSH push mirror.</p>
+		</div>
+		{{end}}
 		<div class="actions">
 			<button type="button" class="ui basic cancel button">
 				{{svg "octicon-x"}}

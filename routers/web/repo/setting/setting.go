@@ -412,8 +412,21 @@ func handleSettingsPostPushMirrorUpdate(ctx *context.Context) {
 		return
 	}
 
+	if form.PushMirrorSSHKeyID != 0 {
+		parsedAddress, parseErr := giturl.ParseGitURL(m.RemoteAddress)
+		if parseErr != nil || parsedAddress.Scheme != "ssh" {
+			ctx.JSONErrorWithField("An SSH identity can only be selected for an SSH push-mirror URL.", "PushMirrorSSHKeyID")
+			return
+		}
+		if _, err := repo_model.GetPushMirrorSSHKeyByID(ctx, repo.ID, form.PushMirrorSSHKeyID); err != nil {
+			ctx.JSONErrorWithField("The selected SSH identity does not belong to this repository.", "PushMirrorSSHKeyID")
+			return
+		}
+	}
+
 	m.Interval = interval
-	if err := repo_model.UpdatePushMirrorInterval(ctx, m); err != nil {
+	m.SSHKeyID = form.PushMirrorSSHKeyID
+	if err := repo_model.UpdatePushMirrorSettings(ctx, repo.ID, m); err != nil {
 		ctx.ServerErrorAuto(err)
 		return
 	}

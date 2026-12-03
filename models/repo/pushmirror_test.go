@@ -15,6 +15,36 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestUpdatePushMirrorSettings(t *testing.T) {
+	assert.NoError(t, unittest.PrepareTestDatabase())
+
+	mirror := &repo_model.PushMirror{
+		RepoID:     1,
+		RemoteName: "test-update-settings",
+		Interval:   time.Hour,
+	}
+	_, err := db.Insert(t.Context(), mirror)
+	assert.NoError(t, err)
+
+	mirror.Interval = 2 * time.Hour
+	mirror.SSHKeyID = 42
+	assert.NoError(t, repo_model.UpdatePushMirrorSettings(t.Context(), 1, mirror))
+
+	updated, err := repo_model.GetPushMirrorByRepoID(t.Context(), 1, mirror.ID)
+	assert.NoError(t, err)
+	assert.Equal(t, 2*time.Hour, updated.Interval)
+	assert.Equal(t, int64(42), updated.SSHKeyID)
+
+	mirror.Interval = 3 * time.Hour
+	mirror.SSHKeyID = 99
+	assert.NoError(t, repo_model.UpdatePushMirrorSettings(t.Context(), 2, mirror))
+
+	updated, err = repo_model.GetPushMirrorByRepoID(t.Context(), 1, mirror.ID)
+	assert.NoError(t, err)
+	assert.Equal(t, 2*time.Hour, updated.Interval)
+	assert.Equal(t, int64(42), updated.SSHKeyID)
+}
+
 func TestPushMirrorsIterate(t *testing.T) {
 	assert.NoError(t, unittest.PrepareTestDatabase())
 

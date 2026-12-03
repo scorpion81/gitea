@@ -65,6 +65,12 @@ func UpdatePushMirrorInterval(ctx context.Context, m *PushMirror) error {
 	return err
 }
 
+// UpdatePushMirrorSettings updates the interval and SSH identity of a push mirror.
+func UpdatePushMirrorSettings(ctx context.Context, repoID int64, m *PushMirror) error {
+	_, err := db.GetEngine(ctx).ID(m.ID).Where("repo_id = ?", repoID).Cols("interval", "ssh_key_id").Update(m)
+	return err
+}
+
 func GetRepoPushMirrorByRemoteName(ctx context.Context, repoID int64, name string) (*PushMirror, error) {
 	var m PushMirror
 	has, err := db.GetEngine(ctx).Where(builder.Eq{"repo_id": repoID, "remote_name": name}).Get(&m)
