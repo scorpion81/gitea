@@ -1,0 +1,66 @@
+// Copyright 2026 The Gitea Authors. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+package mirror
+
+import (
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/kballard/go-shellquote"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestBuildPushMirrorSSHCommand(t *testing.T) {
+	checkedIP := netip.MustParseAddr("203.0.113.17")
+	command, err := buildPushMirrorSSHCommand("ssh://git@git.example.com:2222/team/repo.git", checkedIP)
+	require.NoError(t, err)
+
+	args, err := shellquote.Split(command)
+	require.NoError(t, err)
+	require.NotEmpty(t, args)
+	assert.Equal(t, "ssh", args[0])
+	assert.Contains(t, args, "-F")
+	assert.Contains(t, args, "none")
+	assert.Contains(t, args, "HostName=203.0.113.17")
+	assert.Contains(t, args, "HostKeyAlias=git.example.com")
+	assert.Contains(t, args, "StrictHostKeyChecking=yes")
+	assert.Contains(t, args, "BatchMode=yes")
+	assert.Contains(t, args, "IdentityAgent=none")
+	assert.Contains(t, args, "ProxyCommand=none")
+	assert.Contains(t, args, "ProxyJump=none")
+	assert.Contains(t, args, "ControlMaster=no")
+	assert.Contains(t, args, "ControlPath=none")
+	assert.Contains(t, args, "ControlPersist=no")
+}
+
+func TestBuildPushMirrorSSHCommandRejectsInvalidInput(t *testing.T) {
+	_, err := buildPushMirrorSSHCommand("https://git@example.com/team/repo.git", netip.MustParseAddr("203.0.113.17"))
+	assert.Error(t, err)
+
+	_, err = buildPushMirrorSSHCommand("ssh://git@example.com/team/repo.git", netip.Addr{})
+	assert.Error(t, err)
+}
+
+func TestWithGitSSHCommand(t *testing.T) {
+	env := []string{
+		"PATH=/usr/bin",
+		"GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=no",
+		"OTHER=value",
+		"GIT_SSH_COMMAND=ssh old",
+	}
+	got := withGitSSHCommand(env, "ssh -F none")
+	assert.Equal(t, []string{
+		"PATH=/usr/bin",
+		"OTHER=value",
+		"GIT_SSH_COMMAND=ssh -F none",
+	}, got)
+
+	for _, entry := range got {
+		if strings.HasPrefix(entry, "GIT_SSH_COMMAND=") {
+			assert.Equal(t, "GIT_SSH_COMMAND=ssh -F none", entry)
+		}
+	}
+}
