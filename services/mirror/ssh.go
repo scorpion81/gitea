@@ -1,0 +1,74 @@
+// Copyright 2026 The Gitea Authors. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+package mirror
+
+import (
+	"fmt"
+	"net/netip"
+	"os"
+	"strings"
+
+	giturl "gitea.dev/modules/git/url"
+
+	"github.com/kballard/go-shellquote"
+)
+
+// buildPushMirrorSSHCommand builds an isolated OpenSSH command for one
+// push-mirror connection. The remote URL keeps its original host name so Git
+// continues to pass the intended SSH user and port. HostName pins the network
+// connection to the address already checked by the egress policy, while
+// HostKeyAlias keeps host-key verification tied to the original host.
+func buildPushMirrorSSHCommand(remoteURL string, checkedIP netip.Addr) (string, error) {
+	if !checkedIP.IsValid() || checkedIP.Zone() != "" {
+		return "", fmt.Errorf("invalid checked SSH destination address")
+	}
+
+	remote, err := giturl.ParseGitURL(remoteURL)
+	if err != nil || remote.Scheme != "ssh" {
+		return "", fmt.Errorf("invalid SSH push-mirror URL")
+	}
+	host := remote.Hostname()
+	if host == "" {
+		return "", fmt.Errorf("SSH push-mirror URL has no host")
+	}
+
+	args := []string{
+		"ssh",
+		"-F", "none",
+		"-o", "BatchMode=yes",
+		"-o", "CanonicalizeHostname=no",
+		"-o", "HostName=" + checkedIP.String(),
+		"-o", "HostKeyAlias=" + host,
+		"-o", "StrictHostKeyChecking=yes",
+		"-o", "IdentitiesOnly=yes",
+		"-o", "IdentityAgent=none",
+		"-o", "ProxyCommand=none",
+		"-o", "ProxyJump=none",
+		"-o", "ControlMaster=no",
+		"-o", "ControlPath=none",
+		"-o", "ControlPersist=no",
+		"-o", "ForwardAgent=no",
+		"-o", "ClearAllForwardings=yes",
+		"-o", "PermitLocalCommand=no",
+	}
+	return shellquote.Join(args...), nil
+}
+
+// withGitSSHCommand replaces any inherited GIT_SSH_COMMAND so the per-push
+// pinned command cannot be overridden by the process environment.
+func withGitSSHCommand(env []string, command string) []string {
+	result := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, "GIT_SSH_COMMAND=") {
+			result = append(result, entry)
+		}
+	}
+	return append(result, "GIT_SSH_COMMAND="+command)
+}
+
+// pushMirrorSSHEnvironment returns the current process environment with the
+// isolated SSH command installed for this Git process only.
+func pushMirrorSSHEnvironment(command string) []string {
+	return withGitSSHCommand(os.Environ(), command)
+}
