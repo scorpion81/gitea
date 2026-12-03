@@ -112,6 +112,36 @@ func TestPushMirrorSSHURLAllowed(t *testing.T) {
 	restore()
 }
 
+func TestParsePushMirrorSSHURLUsernameValidation(t *testing.T) {
+	valid := []string{
+		"ssh://git@example.com/team/repo.git",
+		"ssh://_git@example.com/team/repo.git",
+		"ssh://git.user-1@example.com/team/repo.git",
+	}
+	for _, remoteURL := range valid {
+		t.Run("valid/"+remoteURL, func(t *testing.T) {
+			_, err := parsePushMirrorSSHURL(remoteURL)
+			assert.NoError(t, err)
+		})
+	}
+
+	invalid := []string{
+		"ssh://example.com/team/repo.git",                  // missing username
+		"ssh://git:secret@example.com/team/repo.git",       // password in URL
+		"ssh://-option@example.com/team/repo.git",          // leading dash
+		"ssh://git%20user@example.com/team/repo.git",       // whitespace
+		"ssh://git%0Auser@example.com/team/repo.git",       // control character
+		"ssh://git%3Btouch@example.com/team/repo.git",      // shell punctuation
+		"ssh://g%C3%BCnther@example.com/team/repo.git",     // non-ASCII
+	}
+	for _, remoteURL := range invalid {
+		t.Run("invalid/"+remoteURL, func(t *testing.T) {
+			_, err := parsePushMirrorSSHURL(remoteURL)
+			assert.Error(t, err)
+		})
+	}
+}
+
 func TestIsMigrateURLAllowedForServiceLocalPath(t *testing.T) {
 	defer test.MockVariableValue(&setting.ImportLocalPaths, true)()
 	admin := &user_model.User{IsAdmin: true}
