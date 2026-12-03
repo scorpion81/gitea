@@ -91,6 +91,23 @@ func TestBuildPushMirrorSSHCommandRejectsInvalidInput(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestBuildPushMirrorSSHCommandUsesOnlySelectedIdentity(t *testing.T) {
+	sshDir := t.TempDir()
+	knownHostsPath := filepath.Join(sshDir, "known_hosts")
+	defaultIdentity := filepath.Join(sshDir, "id_ed25519")
+	require.NoError(t, os.WriteFile(defaultIdentity, []byte("default-key"), 0o600))
+	selectedIdentity := filepath.Join(t.TempDir(), "selected")
+	require.NoError(t, os.WriteFile(selectedIdentity, []byte("selected-key"), 0o600))
+
+	command, err := buildPushMirrorSSHCommandWithIdentity("ssh://git@git.example.com/team/repo.git", netip.MustParseAddr("203.0.113.17"), sshDir, knownHostsPath, selectedIdentity)
+	require.NoError(t, err)
+	args, err := shellquote.Split(command)
+	require.NoError(t, err)
+	assert.Contains(t, args, selectedIdentity)
+	assert.NotContains(t, args, defaultIdentity)
+	assert.Contains(t, args, "IdentityFile=none")
+}
+
 func TestWithGitSSHCommand(t *testing.T) {
 	env := []string{
 		"PATH=/usr/bin",

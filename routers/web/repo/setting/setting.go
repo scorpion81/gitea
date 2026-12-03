@@ -19,6 +19,7 @@ import (
 	unit_model "gitea.dev/models/unit"
 	user_model "gitea.dev/models/user"
 	"gitea.dev/modules/git"
+	giturl "gitea.dev/modules/git/url"
 	"gitea.dev/modules/indexer/code"
 	issue_indexer "gitea.dev/modules/indexer/issues"
 	"gitea.dev/modules/indexer/stats"
@@ -483,7 +484,8 @@ func handleSettingsPostPushMirrorAdd(ctx *context.Context) {
 	}
 
 	if form.PushMirrorSSHKeyID != 0 {
-		if address.Scheme != "ssh" {
+		parsedAddress, parseErr := giturl.ParseGitURL(address)
+		if parseErr != nil || parsedAddress.Scheme != "ssh" {
 			ctx.JSONErrorWithField("An SSH identity can only be selected for an SSH push-mirror URL.", "PushMirrorSSHKeyID")
 			return
 		}

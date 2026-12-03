@@ -92,7 +92,7 @@ type RepoSettingForm struct {
 	PushMirrorAddress      string
 	PushMirrorUsername     string
 	PushMirrorPassword     string
-	PushMirrorSSHKeyID     int64
+	PushMirrorSSHKeyID     int64  `form:"push_mirror_ssh_key_id"`
 	PushMirrorSyncOnCommit bool
 	PushMirrorInterval     string
 	Template               bool
