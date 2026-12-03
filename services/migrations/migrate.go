@@ -93,10 +93,7 @@ func IsMigrateURLAllowed(remoteURL string, doer *user_model.User) error {
 	return nil
 }
 
-// ResolvePushMirrorSSHHost resolves an SSH push-mirror destination once and checks
-// every returned address against the migration egress policy. Callers must use
-// one of the returned addresses for the SSH connection; resolving the hostname
-// again would reintroduce a DNS rebinding/TOCTOU gap.
+// parsePushMirrorSSHURL validates the SSH URL structure required by push mirrors.
 func parsePushMirrorSSHURL(remoteURL string) (*giturl.GitURL, error) {
 	parsed, err := giturl.ParseGitURL(remoteURL)
 	if err != nil || parsed.Scheme != "ssh" {
@@ -126,6 +123,10 @@ func parsePushMirrorSSHURL(remoteURL string) (*giturl.GitURL, error) {
 	return parsed, nil
 }
 
+// ResolvePushMirrorSSHHost resolves an SSH push-mirror destination once and checks
+// every returned address against the migration egress policy. Callers must use
+// one of the returned addresses for the SSH connection; resolving the hostname
+// again would reintroduce a DNS rebinding/TOCTOU gap.
 func ResolvePushMirrorSSHHost(ctx context.Context, remoteURL string) ([]netip.Addr, error) {
 	parsed, err := parsePushMirrorSSHURL(remoteURL)
 	if err != nil {
