@@ -102,7 +102,7 @@ func parsePushMirrorSSHURL(remoteURL string) (*giturl.GitURL, error) {
 
 	host := parsed.Hostname()
 	if host == "" || strings.Contains(host, "%") || parsed.User == nil ||
-		parsed.User.Password() != "" || hasPushMirrorSSHPassword(parsed.User) ||
+		hasPushMirrorSSHPassword(parsed.User) ||
 		!isValidPushMirrorSSHUsername(parsed.User.Username()) {
 		return nil, &git.ErrInvalidCloneAddr{
 			Host:               host,
@@ -126,7 +126,7 @@ func parsePushMirrorSSHURL(remoteURL string) (*giturl.GitURL, error) {
 }
 
 // hasPushMirrorSSHPassword reports whether URL userinfo contains a password field,
- // including an explicitly empty password.
+// including an explicitly empty password.
 func hasPushMirrorSSHPassword(user *url.Userinfo) bool {
 	_, ok := user.Password()
 	return ok
