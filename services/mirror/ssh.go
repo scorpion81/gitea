@@ -62,11 +62,12 @@ func buildPushMirrorSSHCommand(remoteURL string, checkedIP netip.Addr) (string, 
 func withGitSSHCommand(env []string, command string) []string {
 	result := make([]string, 0, len(env)+1)
 	for _, entry := range env {
-		if !strings.HasPrefix(entry, "GIT_SSH_COMMAND=") {
+		if !strings.HasPrefix(entry, "GIT_SSH_COMMAND=") && !strings.HasPrefix(entry, "GIT_SSH_VARIANT=") {
 			result = append(result, entry)
 		}
 	}
-	return append(result, "GIT_SSH_COMMAND="+command)
+	result = append(result, "GIT_SSH_COMMAND="+command)
+	return append(result, "GIT_SSH_VARIANT=ssh")
 }
 
 // pushMirrorSSHEnvironment returns the current process environment with the
