@@ -15,7 +15,8 @@ import (
 
 func TestBuildPushMirrorSSHCommand(t *testing.T) {
 	checkedIP := netip.MustParseAddr("203.0.113.17")
-	command, err := buildPushMirrorSSHCommand("ssh://git@git.example.com:2222/team/repo.git", checkedIP)
+	knownHostsPath := "/tmp/gitea-test/.ssh/known_hosts"
+	command, err := buildPushMirrorSSHCommand("ssh://git@git.example.com:2222/team/repo.git", checkedIP, knownHostsPath)
 	require.NoError(t, err)
 
 	args, err := shellquote.Split(command)
@@ -26,6 +27,7 @@ func TestBuildPushMirrorSSHCommand(t *testing.T) {
 	assert.Contains(t, args, "none")
 	assert.Contains(t, args, "HostName=203.0.113.17")
 	assert.Contains(t, args, "HostKeyAlias=git.example.com")
+	assert.Contains(t, args, "UserKnownHostsFile="+knownHostsPath)
 	assert.Contains(t, args, "StrictHostKeyChecking=yes")
 	assert.Contains(t, args, "CheckHostIP=no")
 	assert.Contains(t, args, "VerifyHostKeyDNS=no")
@@ -39,10 +41,10 @@ func TestBuildPushMirrorSSHCommand(t *testing.T) {
 }
 
 func TestBuildPushMirrorSSHCommandRejectsInvalidInput(t *testing.T) {
-	_, err := buildPushMirrorSSHCommand("https://git@example.com/team/repo.git", netip.MustParseAddr("203.0.113.17"))
+	_, err := buildPushMirrorSSHCommand("https://git@example.com/team/repo.git", netip.MustParseAddr("203.0.113.17"), "/tmp/known_hosts")
 	assert.Error(t, err)
 
-	_, err = buildPushMirrorSSHCommand("ssh://git@example.com/team/repo.git", netip.Addr{})
+	_, err = buildPushMirrorSSHCommand("ssh://git@example.com/team/repo.git", netip.Addr{}, "/tmp/known_hosts")
 	assert.Error(t, err)
 }
 
