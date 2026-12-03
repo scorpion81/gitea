@@ -32,7 +32,7 @@ func TestBuildPushMirrorSSHCommand(t *testing.T) {
 	assert.Contains(t, args, "-F")
 	assert.Contains(t, args, "none")
 	assert.Contains(t, args, "HostName=203.0.113.17")
-	assert.Contains(t, args, "HostKeyAlias=git.example.com")
+	assert.Contains(t, args, "HostKeyAlias=[git.example.com]:2222")
 	assert.Contains(t, args, "UserKnownHostsFile="+knownHostsPath)
 	assert.Contains(t, args, "IdentityFile=none")
 	assert.Contains(t, args, sshDir+"/id_ecdsa")
@@ -62,8 +62,25 @@ func TestBuildPushMirrorSSHCommandIPv6(t *testing.T) {
 	args, err := shellquote.Split(command)
 	require.NoError(t, err)
 	assert.Contains(t, args, "HostName=2001:4860:4860::8888")
-	assert.Contains(t, args, "HostKeyAlias=git.example.com")
+	assert.Contains(t, args, "HostKeyAlias=[git.example.com]:2222")
 	assert.Contains(t, args, "UserKnownHostsFile="+knownHostsPath)
+}
+
+
+func TestBuildPushMirrorSSHCommandDefaultPortHostKeyAlias(t *testing.T) {
+	sshDir := t.TempDir()
+	knownHostsPath := filepath.Join(sshDir, "known_hosts")
+
+	for _, remoteURL := range []string{
+		"ssh://git@git.example.com/team/repo.git",
+		"ssh://git@git.example.com:22/team/repo.git",
+	} {
+		command, err := buildPushMirrorSSHCommand(remoteURL, netip.MustParseAddr("203.0.113.17"), sshDir, knownHostsPath)
+		require.NoError(t, err)
+		args, err := shellquote.Split(command)
+		require.NoError(t, err)
+		assert.Contains(t, args, "HostKeyAlias=git.example.com")
+	}
 }
 
 func TestBuildPushMirrorSSHCommandRejectsInvalidInput(t *testing.T) {
