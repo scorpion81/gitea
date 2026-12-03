@@ -50,6 +50,7 @@ func TestWithGitSSHCommand(t *testing.T) {
 	env := []string{
 		"PATH=/usr/bin",
 		"GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=no",
+		"GIT_SSH_VARIANT=plink",
 		"OTHER=value",
 		"GIT_SSH_COMMAND=ssh old",
 	}
@@ -58,6 +59,7 @@ func TestWithGitSSHCommand(t *testing.T) {
 		"PATH=/usr/bin",
 		"OTHER=value",
 		"GIT_SSH_COMMAND=ssh -F none",
+		"GIT_SSH_VARIANT=ssh",
 	}, got)
 
 	for _, entry := range got {
