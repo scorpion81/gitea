@@ -19,12 +19,12 @@ import (
 // continues to pass the intended SSH user and port. HostName pins the network
 // connection to the address already checked by the egress policy, while
 // HostKeyAlias keeps host-key verification tied to the original host.
-func buildPushMirrorSSHCommand(remoteURL string, checkedIP netip.Addr, knownHostsPath string) (string, error) {
+func buildPushMirrorSSHCommand(remoteURL string, checkedIP netip.Addr, sshDir, knownHostsPath string) (string, error) {
 	if !checkedIP.IsValid() || checkedIP.Zone() != "" {
 		return "", fmt.Errorf("invalid checked SSH destination address")
 	}
-	if knownHostsPath == "" {
-		return "", fmt.Errorf("SSH known-hosts path is empty")
+	if sshDir == "" || knownHostsPath == "" {
+		return "", fmt.Errorf("SSH identity directory or known-hosts path is empty")
 	}
 
 	remote, err := giturl.ParseGitURL(remoteURL)
@@ -48,6 +48,11 @@ func buildPushMirrorSSHCommand(remoteURL string, checkedIP netip.Addr, knownHost
 		"-o", "CheckHostIP=no",
 		"-o", "VerifyHostKeyDNS=no",
 		"-o", "IdentitiesOnly=yes",
+		"-i", sshDir + "/id_ed25519",
+		"-i", sshDir + "/id_ecdsa",
+		"-i", sshDir + "/id_rsa",
+		"-i", sshDir + "/id_ed25519_sk",
+		"-i", sshDir + "/id_ecdsa_sk",
 		"-o", "IdentityAgent=none",
 		"-o", "ProxyCommand=none",
 		"-o", "ProxyJump=none",
