@@ -81,6 +81,14 @@ func TestMirrorPushSSH(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, mirrors, 1)
 
+			// The push URL, not the fetch URL, is the actual destination for
+			// "git push". Make the fetch URL deliberately unusable to verify
+			// that push-mirror validation and transport use the effective push URL.
+			remoteConfig := "remote." + mirrors[0].RemoteName
+			decoyRemote := "ssh://git@127.0.0.1:1/decoy/repo.git"
+			require.NoError(t, git.ManagedConfigSet(t.Context(), sourceRepo.CodeStorageRepo(), remoteConfig+".url", decoyRemote))
+			require.NoError(t, git.ManagedConfigAdd(t.Context(), sourceRepo.CodeStorageRepo(), remoteConfig+".pushurl", remote))
+
 			// An unknown server host key must fail closed before authentication.
 			assert.False(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
 				"SSH push must reject an unknown host key")
@@ -119,6 +127,12 @@ func TestMirrorPushSSH(t *testing.T) {
 			targetCommit, err := targetGitRepo.GetBranchCommit(t.Context(), sourceRepo.DefaultBranch)
 			require.NoError(t, err)
 			assert.Equal(t, sourceCommit.ID, targetCommit.ID)
+
+			// Git supports multiple push URLs, but this implementation deliberately
+			// rejects them rather than allowing an unchecked secondary destination.
+			require.NoError(t, git.ManagedConfigAdd(t.Context(), sourceRepo.CodeStorageRepo(), remoteConfig+".pushurl", decoyRemote))
+			assert.False(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
+				"SSH push must reject multiple configured push URLs")
 		})
 	})
 }
