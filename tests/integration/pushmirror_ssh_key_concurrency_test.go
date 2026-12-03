@@ -10,15 +10,12 @@ import (
 	"testing"
 
 	repo_model "gitea.dev/models/repo"
-	"gitea.dev/models/unittest"
 
 	"github.com/stretchr/testify/require"
 )
 
 func TestPushMirrorSSHKeyConcurrentCreateAndUpdateAgainstDelete(t *testing.T) {
 	onGiteaRun(t, func(t *testing.T, _ *url.URL) {
-		require.NoError(t, unittest.PrepareTestDatabase())
-
 		for i := range 20 {
 			key := &repo_model.PushMirrorSSHKey{
 				RepoID:              1,
