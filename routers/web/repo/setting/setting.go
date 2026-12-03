@@ -525,7 +525,7 @@ func handleSettingsPostPushMirrorAdd(ctx *context.Context) {
 		RemoteAddress: remoteAddress,
 		SSHKeyID:      form.PushMirrorSSHKeyID,
 	}
-	if err := db.Insert(ctx, m); err != nil {
+	if err := repo_model.CreatePushMirror(ctx, m); err != nil {
 		ctx.ServerErrorAuto(err)
 		return
 	}

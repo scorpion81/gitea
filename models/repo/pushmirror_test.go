@@ -18,6 +18,15 @@ import (
 func TestUpdatePushMirrorSettings(t *testing.T) {
 	assert.NoError(t, unittest.PrepareTestDatabase())
 
+	key := &repo_model.PushMirrorSSHKey{
+		RepoID:              1,
+		Name:                "settings-test",
+		EncryptedPrivateKey: "gitea-ssh-private-key:v1:encrypted",
+		PublicKey:           "ssh-ed25519 AAAATEST",
+		Fingerprint:         "SHA256:settings-test",
+	}
+	assert.NoError(t, repo_model.CreatePushMirrorSSHKey(t.Context(), key))
+
 	mirror := &repo_model.PushMirror{
 		RepoID:     1,
 		RemoteName: "test-update-settings",
@@ -27,22 +36,22 @@ func TestUpdatePushMirrorSettings(t *testing.T) {
 	assert.NoError(t, err)
 
 	mirror.Interval = 2 * time.Hour
-	mirror.SSHKeyID = 42
+	mirror.SSHKeyID = key.ID
 	assert.NoError(t, repo_model.UpdatePushMirrorSettings(t.Context(), 1, mirror))
 
 	updated, err := repo_model.GetPushMirrorByRepoID(t.Context(), 1, mirror.ID)
 	assert.NoError(t, err)
 	assert.Equal(t, 2*time.Hour, updated.Interval)
-	assert.Equal(t, int64(42), updated.SSHKeyID)
+	assert.Equal(t, key.ID, updated.SSHKeyID)
 
 	mirror.Interval = 3 * time.Hour
-	mirror.SSHKeyID = 99
-	assert.NoError(t, repo_model.UpdatePushMirrorSettings(t.Context(), 2, mirror))
+	mirror.SSHKeyID = key.ID
+	assert.Error(t, repo_model.UpdatePushMirrorSettings(t.Context(), 2, mirror))
 
 	updated, err = repo_model.GetPushMirrorByRepoID(t.Context(), 1, mirror.ID)
 	assert.NoError(t, err)
 	assert.Equal(t, 2*time.Hour, updated.Interval)
-	assert.Equal(t, int64(42), updated.SSHKeyID)
+	assert.Equal(t, key.ID, updated.SSHKeyID)
 }
 
 func TestPushMirrorsIterate(t *testing.T) {

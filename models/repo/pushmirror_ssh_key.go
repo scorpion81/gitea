@@ -69,14 +69,37 @@ func GetPushMirrorSSHKeysByRepoID(ctx context.Context, repoID int64) ([]*PushMir
 	return keys, nil
 }
 
+// lockPushMirrorSSHKey serializes assigning an SSH identity with deleting it.
+// The no-op UPDATE obtains a write lock on the identity row for the duration of
+// the surrounding transaction. It works with SQLite as well as row-locking
+// databases, without relying on dialect-specific SELECT FOR UPDATE syntax.
+func lockPushMirrorSSHKey(ctx context.Context, repoID, keyID int64) error {
+	if _, err := db.GetEngine(ctx).Exec(
+		"UPDATE push_mirror_ssh_key SET id = id WHERE repo_id = ? AND id = ?",
+		repoID, keyID,
+	); err != nil {
+		return err
+	}
+	_, err := GetPushMirrorSSHKeyByID(ctx, repoID, keyID)
+	return err
+}
+
 // DeletePushMirrorSSHKey deletes an unused identity belonging to the given repository.
 func DeletePushMirrorSSHKey(ctx context.Context, repoID, keyID int64) (int64, error) {
-	inUse, err := db.GetEngine(ctx).Where("repo_id = ? AND ssh_key_id = ?", repoID, keyID).Count(new(PushMirror))
-	if err != nil {
-		return 0, err
-	}
-	if inUse > 0 {
-		return 0, ErrPushMirrorSSHKeyInUse
-	}
-	return db.GetEngine(ctx).Where(builder.Eq{"repo_id": repoID, "id": keyID}).Delete(new(PushMirrorSSHKey))
+	var deleted int64
+	err := db.WithTx(ctx, func(ctx context.Context) error {
+		if err := lockPushMirrorSSHKey(ctx, repoID, keyID); err != nil {
+			return err
+		}
+		inUse, err := db.GetEngine(ctx).Where("repo_id = ? AND ssh_key_id = ?", repoID, keyID).Count(new(PushMirror))
+		if err != nil {
+			return err
+		}
+		if inUse > 0 {
+			return ErrPushMirrorSSHKeyInUse
+		}
+		deleted, err = db.GetEngine(ctx).Where(builder.Eq{"repo_id": repoID, "id": keyID}).Delete(new(PushMirrorSSHKey))
+		return err
+	})
+	return deleted, err
 }

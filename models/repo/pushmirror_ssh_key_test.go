@@ -6,7 +6,6 @@ package repo_test
 import (
 	"testing"
 
-	"gitea.dev/models/db"
 	repo_model "gitea.dev/models/repo"
 	"gitea.dev/models/unittest"
 
@@ -40,7 +39,7 @@ func TestPushMirrorSSHKeyRepositoryScope(t *testing.T) {
 	assert.Contains(t, keys, found)
 
 	mirror := &repo_model.PushMirror{RepoID: 1, RemoteName: "uses-backup-key", SSHKeyID: key.ID}
-	require.NoError(t, db.Insert(t.Context(), mirror))
+	require.NoError(t, repo_model.CreatePushMirror(t.Context(), mirror))
 
 	_, err = repo_model.DeletePushMirrorSSHKey(t.Context(), 1, key.ID)
 	require.ErrorIs(t, err, repo_model.ErrPushMirrorSSHKeyInUse)
@@ -50,4 +49,24 @@ func TestPushMirrorSSHKeyRepositoryScope(t *testing.T) {
 	deleted, err := repo_model.DeletePushMirrorSSHKey(t.Context(), 1, key.ID)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, deleted)
+}
+
+func TestCreatePushMirrorRejectsForeignSSHIdentity(t *testing.T) {
+	require.NoError(t, unittest.PrepareTestDatabase())
+
+	key := &repo_model.PushMirrorSSHKey{
+		RepoID:              1,
+		Name:                "owned-by-one",
+		EncryptedPrivateKey: "gitea-ssh-private-key:v1:encrypted",
+		PublicKey:           "ssh-ed25519 AAAATEST",
+		Fingerprint:         "SHA256:foreign-test",
+	}
+	require.NoError(t, repo_model.CreatePushMirrorSSHKey(t.Context(), key))
+
+	mirror := &repo_model.PushMirror{
+		RepoID:     2,
+		RemoteName: "foreign-key",
+		SSHKeyID:   key.ID,
+	}
+	require.Error(t, repo_model.CreatePushMirror(t.Context(), mirror))
 }

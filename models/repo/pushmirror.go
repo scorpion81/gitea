@@ -5,6 +5,7 @@ package repo
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"gitea.dev/models/db"
@@ -65,10 +66,32 @@ func UpdatePushMirrorInterval(ctx context.Context, m *PushMirror) error {
 	return err
 }
 
+// CreatePushMirror creates a push mirror and validates/locks its optional SSH identity.
+func CreatePushMirror(ctx context.Context, m *PushMirror) error {
+	if m == nil || m.RepoID <= 0 {
+		return fmt.Errorf("invalid push mirror")
+	}
+	return db.WithTx(ctx, func(ctx context.Context) error {
+		if m.SSHKeyID != 0 {
+			if err := lockPushMirrorSSHKey(ctx, m.RepoID, m.SSHKeyID); err != nil {
+				return err
+			}
+		}
+		return db.Insert(ctx, m)
+	})
+}
+
 // UpdatePushMirrorSettings updates the interval and SSH identity of a push mirror.
 func UpdatePushMirrorSettings(ctx context.Context, repoID int64, m *PushMirror) error {
-	_, err := db.GetEngine(ctx).ID(m.ID).Where("repo_id = ?", repoID).Cols("interval", "ssh_key_id").Update(m)
-	return err
+	return db.WithTx(ctx, func(ctx context.Context) error {
+		if m.SSHKeyID != 0 {
+			if err := lockPushMirrorSSHKey(ctx, repoID, m.SSHKeyID); err != nil {
+				return err
+			}
+		}
+		_, err := db.GetEngine(ctx).ID(m.ID).Where("repo_id = ?", repoID).Cols("interval", "ssh_key_id").Update(m)
+		return err
+	})
 }
 
 func GetRepoPushMirrorByRemoteName(ctx context.Context, repoID int64, name string) (*PushMirror, error) {
