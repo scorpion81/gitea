@@ -100,9 +100,9 @@ func TestMirrorPushSSH(t *testing.T) {
 			// A known_hosts entry for the correct host but a different key must
 			// also fail. This distinguishes strict host-key verification from
 			// merely requiring that some entry exists for the destination.
-			wrongHostPublic, _, err := ed25519.GenerateKey(rand.Reader)
+			_, wrongHostPrivate, err := ed25519.GenerateKey(rand.Reader)
 			require.NoError(t, err)
-			wrongHostSigner, err := gossh.NewSignerFromKey(wrongHostPublic)
+			wrongHostSigner, err := gossh.NewSignerFromKey(wrongHostPrivate)
 			require.NoError(t, err)
 			wrongHostLine := knownHost + " " + strings.TrimSpace(string(gossh.MarshalAuthorizedKey(wrongHostSigner.PublicKey()))) + "\n"
 			require.NoError(t, os.WriteFile(knownHosts, []byte(wrongHostLine), 0o600))
