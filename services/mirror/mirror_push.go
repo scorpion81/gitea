@@ -5,6 +5,8 @@ package mirror
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -153,17 +155,39 @@ func SyncPushMirror(ctx context.Context, mirrorID int64) bool {
 	return err == nil
 }
 
+
+func newValidatedPushRemoteName() (string, error) {
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", err
+	}
+	return "gitea-validated-" + hex.EncodeToString(random[:]), nil
+}
+
 func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 	timeout := time.Duration(setting.Git.Timeout.Mirror) * time.Second
 
 	performPush := func(storageRepo gitrepo.RepositoryFacade, excludeRefs []string) error {
-		remoteURL, err := git.ParseRemoteAddressURL(ctx, storageRepo, m.RemoteName)
+		remoteURL, err := git.ParseRemotePushAddressURL(ctx, storageRepo, m.RemoteName)
 		if err != nil {
 			return fmt.Errorf("ParseRemoteAddressURL failed: %w", err)
 		}
 		// Re-validate every sync, the allow/block lists may have changed since
 		// the mirror was added. For SSH, retain the exact checked IP and pass it
 		// to OpenSSH so it does not resolve the hostname a second time.
+		pushRemoteName, err := newValidatedPushRemoteName()
+		if err != nil {
+			return fmt.Errorf("create validated push remote name: %w", err)
+		}
+		if err := git.ManagedRemoteAdd(ctx, storageRepo, pushRemoteName, remoteURL.String(), git.RemoteOptionMirrorPush); err != nil {
+			return fmt.Errorf("create validated push remote: %w", err)
+		}
+		defer func() {
+			if err := git.ManagedRemoteRemove(context.Background(), storageRepo, pushRemoteName); err != nil {
+				log.Error("Remove validated push remote %s: %v", pushRemoteName, err)
+			}
+		}()
+
 		var pushEnv []string
 		var pushSSH func() error
 		switch remoteURL.URL.Scheme {
@@ -187,7 +211,7 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 					}
 					pushEnv = pushMirrorSSHEnvironment(sshCommand)
 					return git.PushToExternal(ctx, storageRepo, git.PushOptions{
-						Remote:        m.RemoteName,
+						Remote:        pushRemoteName,
 						Force:         true,
 						Mirror:        true,
 						MirrorExclude: excludeRefs,
