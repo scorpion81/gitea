@@ -170,11 +170,31 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 	performPush := func(storageRepo gitrepo.RepositoryFacade, excludeRefs []string) error {
 		remoteURL, err := git.ParseRemotePushAddressURL(ctx, storageRepo, m.RemoteName)
 		if err != nil {
-			return fmt.Errorf("ParseRemoteAddressURL failed: %w", err)
+			return fmt.Errorf("ParseRemotePushAddressURL failed: %w", err)
 		}
 		// Re-validate every sync, the allow/block lists may have changed since
 		// the mirror was added. For SSH, retain the exact checked IP and pass it
 		// to OpenSSH so it does not resolve the hostname a second time.
+		var checkedIPs []netip.Addr
+		switch remoteURL.URL.Scheme {
+		case "http", "https", "git":
+			if err := migrations.IsPushMirrorURLAllowed(remoteURL.String(), nil); err != nil {
+				return fmt.Errorf("remote address is not allowed: %w", err)
+			}
+		case "ssh":
+			checkedIPs, err = migrations.ResolvePushMirrorSSHHost(ctx, remoteURL.String())
+			if err != nil {
+				return fmt.Errorf("remote address is not allowed: %w", err)
+			}
+			if len(checkedIPs) == 0 {
+				return fmt.Errorf("remote address is not allowed: no checked SSH addresses returned")
+			}
+		default:
+			return fmt.Errorf("unsupported push mirror URL scheme %q", remoteURL.URL.Scheme)
+		}
+
+		// Use a fresh temporary remote with only the URL checked above. This
+		// prevents Git from selecting a different pushurl from the stored remote.
 		pushRemoteName, err := newValidatedPushRemoteName()
 		if err != nil {
 			return fmt.Errorf("create validated push remote name: %w", err)
@@ -190,19 +210,7 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 
 		var pushEnv []string
 		var pushSSH func() error
-		switch remoteURL.URL.Scheme {
-		case "http", "https", "git":
-			if err := migrations.IsPushMirrorURLAllowed(remoteURL.String(), nil); err != nil {
-				return fmt.Errorf("remote address is not allowed: %w", err)
-			}
-		case "ssh":
-			checkedIPs, err := migrations.ResolvePushMirrorSSHHost(ctx, remoteURL.String())
-			if err != nil {
-				return fmt.Errorf("remote address is not allowed: %w", err)
-			}
-			if len(checkedIPs) == 0 {
-				return fmt.Errorf("remote address is not allowed: no checked SSH addresses returned")
-			}
+		if remoteURL.URL.Scheme == "ssh" {
 			pushSSH = func() error {
 				return pushWithSSHAddresses(checkedIPs, func(checkedIP netip.Addr) error {
 					sshCommand, err := buildPushMirrorSSHCommand(remoteURL.String(), checkedIP, filepath.Join(setting.Git.HomePath, ".ssh"), filepath.Join(setting.Git.HomePath, ".ssh", "known_hosts"))
@@ -250,7 +258,7 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 		}
 
 		if err := git.PushToExternal(ctx, storageRepo, git.PushOptions{
-			Remote:        m.RemoteName,
+			Remote:        pushRemoteName,
 			Force:         true,
 			Mirror:        true,
 			MirrorExclude: excludeRefs,
