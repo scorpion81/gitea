@@ -159,12 +159,28 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 		if err != nil {
 			return fmt.Errorf("ParseRemoteAddressURL failed: %w", err)
 		}
-		// re-validate every sync, the allow/block lists may have changed since the mirror was added
+		// Re-validate every sync, the allow/block lists may have changed since
+		// the mirror was added. For SSH, retain the exact checked IP and pass it
+		// to OpenSSH so it does not resolve the hostname a second time.
+		var pushEnv []string
 		switch remoteURL.URL.Scheme {
-		case "http", "https", "git", "ssh":
+		case "http", "https", "git":
 			if err := migrations.IsPushMirrorURLAllowed(remoteURL.String(), nil); err != nil {
 				return fmt.Errorf("remote address is not allowed: %w", err)
 			}
+		case "ssh":
+			checkedIPs, err := migrations.ResolvePushMirrorSSHHost(ctx, remoteURL.String())
+			if err != nil {
+				return fmt.Errorf("remote address is not allowed: %w", err)
+			}
+			if len(checkedIPs) == 0 {
+				return fmt.Errorf("remote address is not allowed: no checked SSH addresses returned")
+			}
+			sshCommand, err := buildPushMirrorSSHCommand(remoteURL.String(), checkedIPs[0])
+			if err != nil {
+				return fmt.Errorf("build SSH push command: %w", err)
+			}
+			pushEnv = pushMirrorSSHEnvironment(sshCommand)
 		}
 
 		if setting.LFS.StartServer && remoteURL.URL.Scheme != "ssh" {
@@ -192,6 +208,7 @@ func runPushSync(ctx context.Context, m *repo_model.PushMirror) error {
 			Force:         true,
 			Mirror:        true,
 			MirrorExclude: excludeRefs,
+			Env:           pushEnv,
 			Timeout:       timeout,
 		}); err != nil {
 			return fmt.Errorf("PushToExternal failed: %w", err)
