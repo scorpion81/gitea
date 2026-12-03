@@ -174,6 +174,49 @@ func (p *Policy) CheckHost(u *url.URL) error {
 	return p.checkAddr(host, addrPort) // invalid ip doesn't match anything
 }
 
+// ResolveAndCheckHostIPs resolves a target once and returns the exact addresses that passed
+// the egress policy. Unlike CheckHostIPs, resolution failures are rejected rather than
+// falling back to a hostname-only check. Callers that make an external connection must
+// use one of the returned addresses to avoid a DNS rebinding/TOCTOU gap.
+func (p *Policy) ResolveAndCheckHostIPs(ctx context.Context, u *url.URL) ([]netip.Addr, error) {
+	host, port := u.Hostname(), dialPort(u)
+	if host == "" {
+		return nil, fmt.Errorf("%s target has no host", p.usage)
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		if err := p.checkAddr("", netip.AddrPortFrom(ip, port)); err != nil {
+			return nil, err
+		}
+		return []netip.Addr{ip}, nil
+	}
+
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, fmt.Errorf("resolve %q: %w", host, err)
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("resolve %q: no addresses returned", host)
+	}
+
+	checked := make([]netip.Addr, 0, len(ips))
+	seen := make(map[netip.Addr]struct{}, len(ips))
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if !ip.IsValid() || ip.Zone() != "" {
+			return nil, fmt.Errorf("resolve %q: invalid address %q", host, ip)
+		}
+		if err := p.checkAddr(host, netip.AddrPortFrom(ip, port)); err != nil {
+			return nil, err
+		}
+		if _, ok := seen[ip]; !ok {
+			seen[ip] = struct{}{}
+			checked = append(checked, ip)
+		}
+	}
+	return checked, nil
+}
+
 // CheckHostIPs reports whether u's host may be called, it resolves the host and every address must pass as the dialer may pick any.
 func (p *Policy) CheckHostIPs(u *url.URL) error {
 	// hosts behind a proxy may have no DNS resolver, the name-only CheckHost screen still applies
