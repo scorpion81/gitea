@@ -99,8 +99,10 @@ func TestMirrorPushSSH(t *testing.T) {
 				if parseErr != nil {
 					continue
 				}
+				publicKey := signer.PublicKey()
+				t.Logf("Adding SSH server host key: file=%s type=%s fingerprint=%s", hostKeyFile, publicKey.Type(), gossh.FingerprintSHA256(publicKey))
 				knownHostLines = append(knownHostLines,
-					knownHost+" "+strings.TrimSpace(string(gossh.MarshalAuthorizedKey(signer.PublicKey()))))
+					knownHost+" "+strings.TrimSpace(string(gossh.MarshalAuthorizedKey(publicKey))))
 			}
 			require.NotEmpty(t, knownHostLines, "embedded SSH server host keys must be available")
 			require.NoError(t, os.WriteFile(knownHosts, []byte(strings.Join(knownHostLines, "\n")+"\n"), 0o600))
