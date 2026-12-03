@@ -5,6 +5,8 @@ package mirror
 
 import (
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,8 +17,10 @@ import (
 
 func TestBuildPushMirrorSSHCommand(t *testing.T) {
 	checkedIP := netip.MustParseAddr("203.0.113.17")
-	sshDir := "/tmp/gitea-test/.ssh"
-	knownHostsPath := sshDir + "/known_hosts"
+	sshDir := t.TempDir()
+	knownHostsPath := filepath.Join(sshDir, "known_hosts")
+	require.NoError(t, os.WriteFile(filepath.Join(sshDir, "id_ecdsa"), []byte("test-key"), 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(sshDir, "id_rsa"), 0o700)) // Non-regular paths are ignored.
 	command, err := buildPushMirrorSSHCommand("ssh://git@git.example.com:2222/team/repo.git", checkedIP, sshDir, knownHostsPath)
 	require.NoError(t, err)
 
@@ -29,9 +33,12 @@ func TestBuildPushMirrorSSHCommand(t *testing.T) {
 	assert.Contains(t, args, "HostName=203.0.113.17")
 	assert.Contains(t, args, "HostKeyAlias=git.example.com")
 	assert.Contains(t, args, "UserKnownHostsFile="+knownHostsPath)
-	assert.Contains(t, args, sshDir+"/id_ed25519")
+	assert.Contains(t, args, "IdentityFile=none")
 	assert.Contains(t, args, sshDir+"/id_ecdsa")
-	assert.Contains(t, args, sshDir+"/id_rsa")
+	assert.NotContains(t, args, sshDir+"/id_ed25519")
+	assert.NotContains(t, args, sshDir+"/id_rsa")
+	assert.NotContains(t, args, sshDir+"/id_ed25519_sk")
+	assert.NotContains(t, args, sshDir+"/id_ecdsa_sk")
 	assert.Contains(t, args, "StrictHostKeyChecking=yes")
 	assert.Contains(t, args, "CheckHostIP=no")
 	assert.Contains(t, args, "VerifyHostKeyDNS=no")
