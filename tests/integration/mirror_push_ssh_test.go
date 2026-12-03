@@ -106,6 +106,21 @@ func TestMirrorPushSSH(t *testing.T) {
 			}
 			require.NotEmpty(t, knownHostLines, "embedded SSH server host keys must be available")
 			require.NoError(t, os.WriteFile(knownHosts, []byte(strings.Join(knownHostLines, "\n")+"\n"), 0o600))
+			knownHostsContent, err := os.ReadFile(knownHosts)
+			require.NoError(t, err)
+			t.Logf("SSH trust diagnostics: gitHome=%s setting.Git.HomePath=%s known_hosts=%s content=%q", gitHome, setting.Git.HomePath, knownHosts, string(knownHostsContent))
+			sshConfig := exec.Command("ssh", "-G", "-F", "none", "-o", "HostKeyAlias="+knownHost, "git@"+host)
+			sshConfig.Env = append(os.Environ(), "HOME="+setting.Git.HomePath)
+			sshConfigOutput, sshConfigErr := sshConfig.CombinedOutput()
+			require.NoError(t, sshConfigErr, "ssh -G should resolve the isolated SSH configuration: %s", sshConfigOutput)
+			for _, line := range strings.Split(string(sshConfigOutput), "\\n") {
+				if strings.HasPrefix(line, "userknownhostsfile ") {
+					t.Logf("OpenSSH effective known-hosts setting: %s", line)
+				}
+			}
+			keyLookup := exec.Command("ssh-keygen", "-F", knownHost, "-f", knownHosts)
+			keyLookupOutput, keyLookupErr := keyLookup.CombinedOutput()
+			t.Logf("ssh-keygen known-host lookup: err=%v output=%s", keyLookupErr, keyLookupOutput)
 
 			assert.True(t, mirror_service.SyncPushMirror(t.Context(), mirrors[0].ID),
 				"SSH push should succeed with a trusted host key and registered user key")
