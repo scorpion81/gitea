@@ -6,10 +6,12 @@ package git
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 
 	"gitea.dev/modules/git/gitcmd"
+	giturl "gitea.dev/modules/git/url"
 	"gitea.dev/modules/util"
 )
 
@@ -85,6 +87,21 @@ func ParseRemoteAddr(remoteAddr, authUsername, authPassword string) (string, err
 			u.User = url.UserPassword(authUsername, authPassword)
 		}
 		remoteAddr = u.String()
+	}
+
+	// Normalize SSH IP-literal destinations to an explicit port. This also
+	// converts SCP syntax to an ssh:// URL, so the checked port is the port
+	// passed to OpenSSH instead of a potentially overridden default.
+	if parsed, err := giturl.ParseGitURL(remoteAddr); err == nil && parsed.Scheme == "ssh" {
+		host := parsed.Hostname()
+		if net.ParseIP(host) != nil {
+			port := parsed.Port()
+			if port == "" {
+				port = "22"
+			}
+			parsed.Host = net.JoinHostPort(host, port)
+			remoteAddr = parsed.URL.String()
+		}
 	}
 
 	return remoteAddr, nil
