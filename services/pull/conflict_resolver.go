@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -157,6 +158,31 @@ func CommitConflictResolution(
 	commitMsg string,
 	commitEnv []string,
 ) error {
+	// Only files reported as conflicted by the current pull request may be
+	// submitted for resolution. Validate paths before passing them to Git's
+	// index-info parser, whose input is line-oriented.
+	if len(pr.ConflictedFiles) == 0 {
+		return fmt.Errorf("pull request has no conflicted files")
+	}
+	conflicted := make(map[string]struct{}, len(pr.ConflictedFiles))
+	for _, filePath := range pr.ConflictedFiles {
+		conflicted[filePath] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(resolvedFiles))
+	for _, file := range resolvedFiles {
+		if file.Path == "" || file.Path == "." || path.IsAbs(file.Path) ||
+			path.Clean(file.Path) != file.Path || strings.ContainsAny(file.Path, "\x00\r\n") {
+			return fmt.Errorf("invalid conflict resolution path %q", file.Path)
+		}
+		if _, ok := conflicted[file.Path]; !ok {
+			return fmt.Errorf("file %q is not listed as conflicted in the pull request", file.Path)
+		}
+		if _, ok := seen[file.Path]; ok {
+			return fmt.Errorf("duplicate conflict resolution for file %q", file.Path)
+		}
+		seen[file.Path] = struct{}{}
+	}
+
 	if loadErr := pr.LoadBaseRepo(ctx); loadErr != nil {
 		return fmt.Errorf("load base repo: %w", loadErr)
 	}
