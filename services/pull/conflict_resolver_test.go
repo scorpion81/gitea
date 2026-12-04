@@ -305,7 +305,7 @@ func TestConflictResolutionPushRejectsStaleHead(t *testing.T) {
 		{"user.name", "Gitea Test"},
 		{"user.email", "gitea-test@example.com"},
 	} {
-		require.NoError(t, gitcmd.NewCommand("config").AddArguments(setting...).
+		require.NoError(t, gitcmd.NewCommand("config").AddDynamicArguments(setting...).
 			WithDir(sourcePath).RunWithStderr(ctx))
 	}
 
@@ -313,7 +313,7 @@ func TestConflictResolutionPushRejectsStaleHead(t *testing.T) {
 		t.Helper()
 		require.NoError(t, os.WriteFile(filepath.Join(sourcePath, "file.txt"), []byte(content), 0o644))
 		require.NoError(t, gitcmd.NewCommand("add", "file.txt").WithDir(sourcePath).RunWithStderr(ctx))
-		require.NoError(t, gitcmd.NewCommand("commit", "-m", content).WithDir(sourcePath).RunWithStderr(ctx))
+		require.NoError(t, gitcmd.NewCommand("commit", "-m").AddDynamicArguments(content).WithDir(sourcePath).RunWithStderr(ctx))
 		sha, _, err := gitcmd.NewCommand("rev-parse", "HEAD").WithDir(sourcePath).RunStdString(ctx)
 		require.NoError(t, err)
 		return strings.TrimSpace(sha)
