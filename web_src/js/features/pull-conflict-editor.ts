@@ -61,65 +61,6 @@ class PullConflictEditor {
     }
   }
 
-  private parseSegments(content: string): Array<{content: string, head?: string, base?: string, rawConflict?: string, startMarker?: string, separatorMarker?: string, endMarker?: string}> {
-    const lines = content.match(/[^\n]*\n|[^\n]+$/g) || [];
-    const segments: Array<{content: string, head?: string, base?: string, rawConflict?: string, startMarker?: string, separatorMarker?: string, endMarker?: string}> = [];
-    let plainStart = 0;
-    let index = 0;
-
-    // Parse every complete conflict block independently. Git's marker lines
-    // are structural delimiters; their widths need not be coupled.
-    while (index < lines.length) {
-      if (!/^<{7,} .*(?:\r?\n)?$/.test(lines[index])) {
-        index++;
-        continue;
-      }
-
-      let separator = -1;
-      for (let candidate = index + 1; candidate < lines.length; candidate++) {
-        if (/^={7,}(?:\r?\n)?$/.test(lines[candidate])) {
-          separator = candidate;
-          break;
-        }
-        if (/^<{7,} .*(?:\r?\n)?$/.test(lines[candidate])) break;
-      }
-      if (separator < 0) {
-        index++;
-        continue;
-      }
-
-      let end = -1;
-      for (let candidate = separator + 1; candidate < lines.length; candidate++) {
-        if (/^>{7,} .*(?:\r?\n)?$/.test(lines[candidate])) {
-          end = candidate;
-          break;
-        }
-        if (/^<{7,} .*(?:\r?\n)?$/.test(lines[candidate])) break;
-      }
-      if (end < 0) {
-        index++;
-        continue;
-      }
-
-      if (index > plainStart) segments.push({content: lines.slice(plainStart, index).join('')});
-      segments.push({
-        content: '',
-        rawConflict: lines.slice(index, end + 1).join(''),
-        startMarker: lines[index].trimEnd(),
-        head: lines.slice(index + 1, separator).join(''),
-        separatorMarker: lines[separator].trimEnd(),
-        base: lines.slice(separator + 1, end).join(''),
-        endMarker: lines[end].trimEnd(),
-      });
-      index = end + 1;
-      plainStart = index;
-    }
-
-    if (plainStart < lines.length || !segments.length) {
-      segments.push({content: lines.slice(plainStart).join('')});
-    }
-    return segments;
-  }
   private async createCodeEditor(textarea: HTMLTextAreaElement, filename: string, parent: HTMLElement): Promise<EditorView> {
     this.cmPromise ??= importCodemirror();
     const cm = await this.cmPromise;
@@ -155,6 +96,117 @@ class PullConflictEditor {
         cm.commands.history(),
         cm.view.EditorView.lineWrapping,
         loadedLanguage ?? [],
+        (() => {
+          type ConflictRange = {from: number, to: number, current: string, incoming: string};
+          const findConflicts = (source: string): ConflictRange[] => {
+            const lines = source.match(/[^\n]*\n|[^\n]+$/g) || [];
+            const offsets: number[] = [];
+            let offset = 0;
+            for (const line of lines) {
+              offsets.push(offset);
+              offset += line.length;
+            }
+            const conflicts: ConflictRange[] = [];
+            for (let start = 0; start < lines.length; start++) {
+              if (!/^<{7,} .*(?:\r?\n)?$/.test(lines[start])) continue;
+              let separator = -1;
+              for (let i = start + 1; i < lines.length; i++) {
+                if (/^={7,}(?:\r?\n)?$/.test(lines[i])) {
+                  separator = i;
+                  break;
+                }
+                if (/^<{7,} .*(?:\r?\n)?$/.test(lines[i])) break;
+              }
+              if (separator < 0) continue;
+              let end = -1;
+              for (let i = separator + 1; i < lines.length; i++) {
+                if (/^>{7,} .*(?:\r?\n)?$/.test(lines[i])) {
+                  end = i;
+                  break;
+                }
+                if (/^<{7,} .*(?:\r?\n)?$/.test(lines[i])) break;
+              }
+              if (end < 0) continue;
+              conflicts.push({
+                from: offsets[start],
+                to: offsets[end] + lines[end].length,
+                current: lines.slice(start + 1, separator).join(''),
+                incoming: lines.slice(separator + 1, end).join(''),
+              });
+              start = end;
+            }
+            return conflicts;
+          };
+
+          class ConflictActions extends cm.view.WidgetType {
+            constructor(readonly conflict: ConflictRange) {
+              super();
+            }
+
+            eq(other: ConflictActions) {
+              return this.conflict.from === other.conflict.from &&
+                this.conflict.to === other.conflict.to &&
+                this.conflict.current === other.conflict.current &&
+                this.conflict.incoming === other.conflict.incoming;
+            }
+
+            toDOM(view: EditorView) {
+              const toolbar = document.createElement('div');
+              toolbar.className = 'cm-conflict-actions tw-flex tw-flex-wrap tw-items-center tw-gap-2 tw-py-2';
+              toolbar.setAttribute('contenteditable', 'false');
+
+              const addAction = (label: string, content: string, title: string) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'ui mini button';
+                button.textContent = label;
+                button.title = title;
+                button.addEventListener('mousedown', (event) => event.preventDefault());
+                button.addEventListener('click', () => {
+                  view.dispatch({
+                    changes: {
+                      from: this.conflict.from,
+                      to: this.conflict.to,
+                      insert: content,
+                    },
+                  });
+                });
+                toolbar.append(button);
+              };
+
+              addAction('Accept current change', this.conflict.current, 'Accept current change from the head branch');
+              addAction('Accept incoming change', this.conflict.incoming, 'Accept incoming change from the base branch');
+              const both = this.conflict.current +
+                (this.conflict.current && this.conflict.incoming &&
+                  !this.conflict.current.endsWith('\n') && !this.conflict.current.endsWith('\r') ? '\n' : '') +
+                this.conflict.incoming;
+              addAction('Accept both changes', both, 'Accept both changes');
+              return toolbar;
+            }
+
+            ignoreEvent() {
+              return false;
+            }
+          }
+
+          return cm.state.StateField.define({
+            create: (state) => cm.view.Decoration.set(
+              findConflicts(state.doc.toString()).map((conflict) =>
+                cm.view.Decoration.widget({widget: new ConflictActions(conflict), side: -1, block: true}).range(conflict.from),
+              ),
+              true,
+            ),
+            update: (decorations, transaction) => transaction.docChanged
+              ? cm.view.Decoration.set(
+                findConflicts(transaction.state.doc.toString()).map((conflict) =>
+                  cm.view.Decoration.widget({widget: new ConflictActions(conflict), side: -1, block: true}).range(conflict.from),
+                ),
+                true,
+              )
+              : decorations,
+            provide: (field) => cm.view.EditorView.decorations.from(field),
+          });
+        })(),
         cm.view.EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             textarea.value = update.state.doc.toString();
@@ -177,96 +229,21 @@ class PullConflictEditor {
     heading.className = 'tw-font-semibold tw-break-all';
     heading.textContent = file.path;
     section.append(heading);
-    const segments: EditorSegment[] = [];
-    for (const segment of this.parseSegments(file.content)) {
-      const block = document.createElement('div');
-      block.className = 'tw-flex tw-flex-col tw-gap-2';
-      const textarea = document.createElement('textarea');
-      const editorSegment: EditorSegment = {textarea};
-      textarea.className = 'textarea tw-font-mono';
-      textarea.rows = Math.max(3, Math.min(12, segment.content.split('\n').length));
-      textarea.spellcheck = false;
-      textarea.value = segment.head === undefined ? segment.content : segment.head;
-      textarea.defaultValue = textarea.value;
-      textarea.setAttribute('aria-label', `Resolved content for ${file.path}`);
-      block.append(textarea);
-      if (segment.head !== undefined && segment.base !== undefined) {
-        block.classList.add('tw-rounded', 'tw-border', 'tw-p-3');
-        const rawHeading = document.createElement('strong');
-        rawHeading.className = 'tw-text-sm';
-        rawHeading.textContent = 'Ursprünglicher Konfliktblock (mit Git-Konfliktmarkern)';
-        const rawConflict = document.createElement('pre');
-        rawConflict.className = 'tw-overflow-auto tw-whitespace-pre-wrap tw-break-words tw-rounded tw-border tw-p-3 tw-font-mono tw-text-sm';
-        rawConflict.style.maxHeight = '22rem';
-        rawConflict.textContent = segment.rawConflict || '';
 
-        const comparison = document.createElement('div');
-        comparison.className = 'tw-grid tw-grid-cols-1 md:tw-grid-cols-2 tw-gap-3';
+    // Keep the complete file in one editor so conflict actions appear inline
+    // at each marker, matching the interaction in GitHub's conflict editor.
+    const textarea = document.createElement('textarea');
+    textarea.className = 'textarea tw-font-mono';
+    textarea.rows = Math.max(8, Math.min(24, file.content.split('\n').length));
+    textarea.spellcheck = false;
+    textarea.value = file.content;
+    textarea.defaultValue = file.content;
+    textarea.setAttribute('aria-label', `Conflict resolution for ${file.path}`);
+    section.append(textarea);
 
-        const sourcePanel = document.createElement('div');
-        sourcePanel.className = 'tw-min-w-0 tw-flex tw-flex-col tw-gap-2';
-        const sourceHeading = document.createElement('strong');
-        sourceHeading.className = 'tw-text-sm tw-text-green-600';
-        sourceHeading.textContent = `Source: ${this.sourceBranch}`;
-        const sourceContent = document.createElement('pre');
-        sourceContent.className = 'tw-overflow-auto tw-whitespace-pre-wrap tw-break-words tw-rounded tw-border tw-p-3 tw-font-mono tw-text-sm';
-        sourceContent.style.maxHeight = '18rem';
-        sourceContent.textContent = segment.head;
+    const editorSegment: EditorSegment = {textarea};
+    editorSegment.view = await this.createCodeEditor(textarea, file.path, section);
 
-        const targetPanel = document.createElement('div');
-        targetPanel.className = 'tw-min-w-0 tw-flex tw-flex-col tw-gap-2';
-        const targetHeading = document.createElement('strong');
-        targetHeading.className = 'tw-text-sm tw-text-blue-600';
-        targetHeading.textContent = `Target: ${this.targetBranch}`;
-        const targetContent = document.createElement('pre');
-        targetContent.className = 'tw-overflow-auto tw-whitespace-pre-wrap tw-break-words tw-rounded tw-border tw-p-3 tw-font-mono tw-text-sm';
-        targetContent.style.maxHeight = '18rem';
-        targetContent.textContent = segment.base;
-
-        const useHead = document.createElement('button');
-        useHead.type = 'button';
-        useHead.className = 'ui button';
-        useHead.textContent = 'Source übernehmen →';
-        const useBase = document.createElement('button');
-        useBase.type = 'button';
-        useBase.className = 'ui button';
-        useBase.textContent = '← Target übernehmen';
-        const useBoth = document.createElement('button');
-        useBoth.type = 'button';
-        useBoth.className = 'ui button';
-        useBoth.textContent = 'Beides übernehmen';
-        sourcePanel.append(sourceHeading, sourceContent, useHead, useBoth);
-        targetPanel.append(targetHeading, targetContent, useBase);
-        comparison.append(sourcePanel, targetPanel);
-
-        const resultHeading = document.createElement('strong');
-        resultHeading.className = 'tw-text-sm';
-        resultHeading.textContent = 'Merge-Ergebnis (editierbar)';
-        block.prepend(rawHeading, rawConflict, comparison, resultHeading);
-        useHead.addEventListener('click', () => {
-          const view = editorSegment.view;
-          if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: segment.head!}});
-          else textarea.value = segment.head!;
-        });
-        useBase.addEventListener('click', () => {
-          const view = editorSegment.view;
-          if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: segment.base!}});
-          else textarea.value = segment.base!;
-        });
-        useBoth.addEventListener('click', () => {
-          const head = segment.head!;
-          const base = segment.base!;
-          const separator = head && base && !head.endsWith('\n') && !head.endsWith('\r') ? '\n' : '';
-          const combined = head + separator + base;
-          const view = editorSegment.view;
-          if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: combined}});
-          else textarea.value = combined;
-        });
-      }
-      section.append(block);
-      editorSegment.view = await this.createCodeEditor(textarea, file.path, block);
-      segments.push(editorSegment);
-    }
     const deleteLabel = document.createElement('label');
     deleteLabel.className = 'checkbox-label';
     const deleteCheckbox = document.createElement('input');
@@ -275,14 +252,12 @@ class PullConflictEditor {
     deleteText.textContent = 'Delete this file in the merge result';
     deleteLabel.append(deleteCheckbox, deleteText);
     deleteCheckbox.addEventListener('change', () => {
-      for (const segment of segments) {
-        segment.textarea.disabled = deleteCheckbox.checked;
-        if (segment.view) segment.view.contentDOM.contentEditable = String(!deleteCheckbox.checked);
-      }
+      textarea.disabled = deleteCheckbox.checked;
+      if (editorSegment.view) editorSegment.view.contentDOM.contentEditable = String(!deleteCheckbox.checked);
     });
     section.append(deleteLabel);
     this.list.append(section);
-    this.editors.set(file.path, {segments, deleteCheckbox});
+    this.editors.set(file.path, {segments: [editorSegment], deleteCheckbox});
   }
 
   private async submit() {
