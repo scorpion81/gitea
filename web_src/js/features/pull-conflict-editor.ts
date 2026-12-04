@@ -15,6 +15,9 @@ class PullConflictEditor {
   private readonly list: HTMLElement;
   private readonly submitButton: HTMLButtonElement;
   private readonly status: HTMLElement;
+  private fileNavigation!: HTMLElement;
+  private filePanels!: HTMLElement;
+  private activeFilePath: string | undefined;
   private readonly sourceBranch: string;
   private readonly targetBranch: string;
   private readonly editors = new Map<string, FileEditor>();
@@ -47,6 +50,14 @@ class PullConflictEditor {
   private async loadFiles() {
     this.submitButton.disabled = true;
     this.status.textContent = 'Loading conflicted files…';
+    this.list.replaceChildren();
+    this.list.className = 'tw-flex tw-flex-col tw-gap-3';
+    this.fileNavigation = document.createElement('nav');
+    this.fileNavigation.className = 'tw-flex tw-flex-wrap tw-gap-2';
+    this.fileNavigation.setAttribute('aria-label', 'Conflicted files');
+    this.filePanels = document.createElement('div');
+    this.filePanels.className = 'tw-min-w-0';
+    this.list.append(this.fileNavigation, this.filePanels);
     try {
       const results = await Promise.all(this.files.map(async (path) => {
         const response = await GET(`${this.fileURL}?${new URLSearchParams({path})}`);
@@ -231,6 +242,8 @@ class PullConflictEditor {
   private async addFileEditor(file: ConflictFileResponse) {
     const section = document.createElement('section');
     section.className = 'tw-flex tw-flex-col tw-gap-3 tw-border tw-rounded tw-p-3';
+    section.hidden = true;
+    section.setAttribute('aria-label', `Conflict editor for ${file.path}`);
     const heading = document.createElement('h4');
     heading.className = 'tw-font-semibold tw-break-all';
     heading.textContent = file.path;
@@ -279,8 +292,34 @@ class PullConflictEditor {
       if (editorSegment.view) editorSegment.view.contentDOM.contentEditable = String(!deleteCheckbox.checked);
     });
     section.append(deleteLabel);
-    this.list.append(section);
+    this.filePanels.append(section);
+
+    const fileButton = document.createElement('button');
+    fileButton.type = 'button';
+    fileButton.className = 'ui button';
+    fileButton.textContent = file.path;
+    fileButton.title = file.path;
+    fileButton.setAttribute('aria-pressed', 'false');
+    fileButton.addEventListener('click', () => this.selectFile(file.path));
+    this.fileNavigation.append(fileButton);
+
     this.editors.set(file.path, {segments: [editorSegment], deleteCheckbox, undoButton, redoButton});
+    if (!this.activeFilePath) this.selectFile(file.path);
+  }
+
+
+  private selectFile(path: string) {
+    if (!this.filePanels || !this.fileNavigation) return;
+    this.activeFilePath = path;
+    for (const panel of Array.from(this.filePanels.children) as HTMLElement[]) {
+      const isActive = panel.getAttribute('aria-label') === `Conflict editor for ${path}`;
+      panel.hidden = !isActive;
+    }
+    for (const button of Array.from(this.fileNavigation.querySelectorAll('button'))) {
+      const isActive = button.textContent === path;
+      button.classList.toggle('primary', isActive);
+      button.setAttribute('aria-pressed', String(isActive));
+    }
   }
 
   private async submit() {
