@@ -95,6 +95,18 @@ head version
 	return pr, conflictFile
 }
 
+func deleteFileOnBranch(t *testing.T, pr *issues_model.PullRequest, branch, filePath string) {
+	t.Helper()
+	message := "delete conflicted file"
+	fastImport := fmt.Sprintf(
+		"commit refs/heads/%s\ncommitter Test <test@example.com> 0 +0000\ndata %d\n%s\nfrom refs/heads/%s\nD %s\n",
+		branch, len(message), message, branch, filePath,
+	)
+	require.NoError(t, gitcmd.NewCommand("fast-import").
+		WithDir(gitrepo.RepoLocalPath(pr.BaseRepo)).
+		WithStdinBytes([]byte(fastImport)).RunWithStderr(t.Context()))
+}
+
 // TestGetConflictedFileContent verifies that the function returns content with
 // standard git conflict markers when the two branches have incompatible changes.
 func TestGetConflictedFileContent(t *testing.T) {
@@ -128,6 +140,30 @@ func TestGetConflictedFileContentNotConflicted(t *testing.T) {
 
 	_, err := GetConflictedFileContent(t.Context(), pr, "nonexistent.txt")
 	assert.Error(t, err, "should fail for a file not present in the branches")
+}
+
+// TestGetConflictedFileContentModifyDelete verifies that modify/delete conflicts
+// can be displayed regardless of which branch deleted the file.
+func TestGetConflictedFileContentModifyDelete(t *testing.T) {
+	for _, deletedBranch := range []string{"base", "head"} {
+		t.Run(deletedBranch+"-deleted", func(t *testing.T) {
+			require.NoError(t, unittest.PrepareTestDatabase())
+			pr, conflictFile := setupConflictPR(t)
+			branch := pr.BaseBranch
+			if deletedBranch == "head" {
+				branch = pr.HeadBranch
+			}
+			deleteFileOnBranch(t, pr, branch, conflictFile)
+
+			content, err := GetConflictedFileContent(t.Context(), pr, conflictFile)
+			require.NoError(t, err)
+			assert.Contains(t, content, "<<<<<<<")
+			assert.Contains(t, content, "=======")
+			assert.Contains(t, content, ">>>>>>>")
+			assert.Contains(t, content, "head version")
+			assert.Contains(t, content, "base version")
+		})
+	}
 }
 
 // TestCommitConflictResolution verifies that CommitConflictResolution produces
@@ -166,6 +202,37 @@ func TestCommitConflictResolution(t *testing.T) {
 		WithDir(gitrepo.RepoLocalPath(pr.BaseRepo)).RunStdString(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "base-only from base", strings.TrimSpace(baseOnlyContent))
+}
+
+// TestCommitConflictResolutionCanDeleteFile verifies that an explicit deletion
+// removes all unmerged index stages and leaves the path absent from the merge tree.
+func TestCommitConflictResolutionCanDeleteFile(t *testing.T) {
+	require.NoError(t, unittest.PrepareTestDatabase())
+	mockCheckQueue(t)
+	pr, conflictFile := setupConflictPR(t)
+	doer := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
+
+	deleteFileOnBranch(t, pr, pr.BaseBranch, conflictFile)
+	require.NoError(t, CommitConflictResolution(
+		t.Context(), pr, doer,
+		[]ResolvedFile{{Path: conflictFile, Delete: true}},
+		"resolve by deleting file",
+		buildTestCommitEnv(doer),
+	))
+
+	pr.Status = issues_model.PullRequestStatusChecking
+	pr.ConflictedFiles = nil
+	pr.MergeBase = ""
+	pr.HeadCommitID = ""
+	require.NoError(t, checkPullRequestMergeableByTmpRepo(t.Context(), pr))
+	assert.Equal(t, issues_model.PullRequestStatusMergeable, pr.Status)
+	assert.Empty(t, pr.ConflictedFiles)
+
+	treeEntry, _, err := gitcmd.NewCommand("ls-tree").
+		AddDynamicArguments(pr.HeadBranch, conflictFile).
+		WithDir(gitrepo.RepoLocalPath(pr.BaseRepo)).RunStdString(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, strings.TrimSpace(treeEntry), "deleted path must not be present in the resolved tree")
 }
 
 // TestCommitConflictResolutionMergeCommitParents verifies that the resulting
