@@ -71,9 +71,7 @@ class PullConflictEditor {
     const deleteText = document.createElement('span');
     deleteText.textContent = 'Delete this file in the merge result';
     deleteLabel.append(deleteCheckbox, deleteText);
-    deleteCheckbox.addEventListener('change', () => {
-      textarea.disabled = deleteCheckbox.checked
-    });
+    deleteCheckbox.addEventListener('change', () => textarea.disabled = deleteCheckbox.checked);
     section.append(heading, textarea, deleteLabel);
     this.list.append(section);
     this.editors.set(file.path, {textarea, deleteCheckbox});
