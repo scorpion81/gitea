@@ -33,6 +33,16 @@ func TestParseRemoteAddrSSHUsername(t *testing.T) {
 			remoteAddr: "ssh://example.com/team/repo.git",
 			want:       "ssh://example.com/team/repo.git",
 		},
+		{
+			name:       "remove empty SSH password",
+			remoteAddr: "ssh://git:@127.0.0.1:2222/home/git/repos/repo.git",
+			want:       "ssh://git@127.0.0.1:2222/home/git/repos/repo.git",
+		},
+		{
+			name:       "preserve non-empty SSH password",
+			remoteAddr: "ssh://git:secret@example.com/team/repo.git",
+			want:       "ssh://git:secret@example.com/team/repo.git",
+		},
  		{
 			name:       "normalize DNS SCP syntax",
 			remoteAddr: "git@example.com:team/repo.git",
