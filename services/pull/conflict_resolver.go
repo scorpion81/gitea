@@ -5,6 +5,7 @@ package pull
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -74,9 +75,12 @@ func GetConflictedFileContent(ctx context.Context, pr *issues_model.PullRequest,
 
 	// Resolve blob SHAs. Ancestor and base blobs are in the base repo.
 	// Head blob is in the head repo (fork or same).
-	ancestorBlobSHA, _ := getBlobSHAFromRef(ctx, baseRepoPath, mergeBaseSHA, filePath)
+	ancestorBlobSHA, refErr := getBlobSHAFromRef(ctx, baseRepoPath, mergeBaseSHA, filePath)
+	if refErr != nil && !errors.Is(refErr, errBlobNotFound) {
+		return "", fmt.Errorf("resolve file %q in merge base: %w", filePath, refErr)
+	}
 
-	baseBlobSHA, refErr := getBlobSHAFromRef(ctx, baseRepoPath, baseTipSHA, filePath)
+	baseBlobSHA, refErr = getBlobSHAFromRef(ctx, baseRepoPath, baseTipSHA, filePath)
 	if refErr != nil {
 		return "", fmt.Errorf("file %q not found in base branch: %w", filePath, refErr)
 	}
@@ -347,6 +351,10 @@ func CommitConflictResolution(
 	return nil
 }
 
+// errBlobNotFound indicates that a path does not exist in a tree. Other Git
+// errors must not be mistaken for an absent file in the merge base.
+var errBlobNotFound = errors.New("blob not found")
+
 // getBlobSHAFromRef returns the blob object SHA for filePath at the given git
 // ref (branch name or commit SHA) inside repoPath.
 func getBlobSHAFromRef(ctx context.Context, repoPath, ref, filePath string) (string, error) {
@@ -358,7 +366,7 @@ func getBlobSHAFromRef(ctx context.Context, repoPath, ref, filePath string) (str
 	}
 	out = strings.TrimSpace(out)
 	if out == "" {
-		return "", fmt.Errorf("file %q not found at ref %s", filePath, ref)
+		return "", fmt.Errorf("%w: file %q at ref %s", errBlobNotFound, filePath, ref)
 	}
 	// ls-tree output: "{mode} {type} {sha}\t{path}"
 	fields := strings.Fields(out)
