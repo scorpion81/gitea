@@ -160,8 +160,13 @@ func TestGetConflictedFileContentModifyDelete(t *testing.T) {
 			assert.Contains(t, content, "<<<<<<<")
 			assert.Contains(t, content, "=======")
 			assert.Contains(t, content, ">>>>>>>")
-			assert.Contains(t, content, "head version")
-			assert.Contains(t, content, "base version")
+			if deletedBranch == "base" {
+				assert.Contains(t, content, "head version")
+				assert.NotContains(t, content, "base version")
+			} else {
+				assert.Contains(t, content, "base version")
+				assert.NotContains(t, content, "head version")
+			}
 		})
 	}
 }
