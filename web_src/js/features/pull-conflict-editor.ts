@@ -61,68 +61,54 @@ class PullConflictEditor {
     }
   }
 
-  private parseSegments(content: string): Array<{content: string, head?: string, base?: string}> {
+  private parseSegments(content: string): Array<{content: string, head?: string, base?: string, startMarker?: string, separatorMarker?: string, endMarker?: string}> {
     const lines = content.match(/[^\n]*\n|[^\n]+$/g) || [];
-    const segments: Array<{content: string, head?: string, base?: string}> = [];
+    const segments: Array<{content: string, head?: string, base?: string, startMarker?: string, separatorMarker?: string, endMarker?: string}> = [];
     let plainStart = 0;
     let index = 0;
 
-    // Match complete marker lines and their width. Git may widen markers if
-    // the file itself contains lines that look like conflict markers.
+    // Parse every complete conflict block independently. Git's marker lines
+    // are structural delimiters; their widths need not be coupled.
     while (index < lines.length) {
-      const startMatch = /^(<{7,}) .*(?:\r?\n)?$/.exec(lines[index]);
-      if (!startMatch) {
+      if (!/^<{7,} .*(?:\r?\n)?$/.test(lines[index])) {
         index++;
         continue;
       }
 
-      const markerWidth = startMatch[1].length;
       let separator = -1;
-      let restartAt = -1;
-
       for (let candidate = index + 1; candidate < lines.length; candidate++) {
-        const line = lines[candidate];
-        const nestedStart = /^(<{7,}) .*(?:\r?\n)?$/.exec(line);
-        if (nestedStart?.[1].length === markerWidth) {
-          restartAt = candidate;
-          break;
-        }
-        const separatorMatch = /^(={7,})(?:\r?\n)?$/.exec(line);
-        if (separatorMatch?.[1].length === markerWidth) {
+        if (/^={7,}(?:\r?\n)?$/.test(lines[candidate])) {
           separator = candidate;
           break;
         }
+        if (/^<{7,} .*(?:\r?\n)?$/.test(lines[candidate])) break;
       }
-
       if (separator < 0) {
-        index = restartAt >= 0 ? restartAt : index + 1;
+        index++;
         continue;
       }
 
       let end = -1;
       for (let candidate = separator + 1; candidate < lines.length; candidate++) {
-        const line = lines[candidate];
-        const endMatch = /^(>{7,}) .*(?:\r?\n)?$/.exec(line);
-        if (endMatch?.[1].length === markerWidth) {
+        if (/^>{7,} .*(?:\r?\n)?$/.test(lines[candidate])) {
           end = candidate;
           break;
         }
-        const nestedStart = /^(<{7,}) .*(?:\r?\n)?$/.exec(line);
-        if (nestedStart?.[1].length === markerWidth) break;
+        if (/^<{7,} .*(?:\r?\n)?$/.test(lines[candidate])) break;
       }
-
       if (end < 0) {
         index++;
         continue;
       }
 
-      if (index > plainStart) {
-        segments.push({content: lines.slice(plainStart, index).join('')});
-      }
+      if (index > plainStart) segments.push({content: lines.slice(plainStart, index).join('')});
       segments.push({
         content: '',
+        startMarker: lines[index].trimEnd(),
         head: lines.slice(index + 1, separator).join(''),
+        separatorMarker: lines[separator].trimEnd(),
         base: lines.slice(separator + 1, end).join(''),
+        endMarker: lines[end].trimEnd(),
       });
       index = end + 1;
       plainStart = index;
@@ -133,7 +119,6 @@ class PullConflictEditor {
     }
     return segments;
   }
-
   private async createCodeEditor(textarea: HTMLTextAreaElement, filename: string, parent: HTMLElement): Promise<EditorView> {
     this.cmPromise ??= importCodemirror();
     const cm = await this.cmPromise;
@@ -206,6 +191,15 @@ class PullConflictEditor {
       block.append(textarea);
       if (segment.head !== undefined && segment.base !== undefined) {
         block.classList.add('tw-rounded', 'tw-border', 'tw-p-3');
+        const markerStart = document.createElement('code');
+        markerStart.className = 'tw-text-xs tw-text-secondary';
+        markerStart.textContent = segment.startMarker || `<<<<<<< ${this.sourceBranch}`;
+        const markerSeparator = document.createElement('code');
+        markerSeparator.className = 'tw-text-xs tw-text-secondary';
+        markerSeparator.textContent = segment.separatorMarker || '=======';
+        const markerEnd = document.createElement('code');
+        markerEnd.className = 'tw-text-xs tw-text-secondary';
+        markerEnd.textContent = segment.endMarker || `>>>>>>> ${this.targetBranch}`;
         const comparison = document.createElement('div');
         comparison.className = 'tw-grid tw-grid-cols-1 md:tw-grid-cols-2 tw-gap-3';
 
@@ -244,7 +238,8 @@ class PullConflictEditor {
         const resultHeading = document.createElement('strong');
         resultHeading.className = 'tw-text-sm';
         resultHeading.textContent = 'Merge-Ergebnis (editierbar)';
-        block.prepend(comparison, resultHeading);
+        block.prepend(markerStart, comparison, markerSeparator, resultHeading);
+        block.append(markerEnd);
         useHead.addEventListener('click', () => {
           const view = editorSegment.view;
           if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: segment.head!}});
