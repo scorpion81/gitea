@@ -5,7 +5,7 @@ import type {EditorView} from '@codemirror/view';
 
 type ConflictFileResponse = {path: string, content: string};
 type EditorSegment = {textarea: HTMLTextAreaElement, view?: EditorView};
-type FileEditor = {segments: EditorSegment[], deleteCheckbox: HTMLInputElement};
+type FileEditor = {segments: EditorSegment[], deleteCheckbox: HTMLInputElement, undoButton: HTMLButtonElement, redoButton: HTMLButtonElement};
 
 class PullConflictEditor {
   private readonly el: HTMLElement;
@@ -61,7 +61,7 @@ class PullConflictEditor {
     }
   }
 
-  private async createCodeEditor(textarea: HTMLTextAreaElement, filename: string, parent: HTMLElement): Promise<EditorView> {
+  private async createCodeEditor(textarea: HTMLTextAreaElement, filename: string, parent: HTMLElement, undoButton: HTMLButtonElement, redoButton: HTMLButtonElement): Promise<EditorView> {
     this.cmPromise ??= importCodemirror();
     const cm = await this.cmPromise;
     const descriptions = buildLanguageDescriptions(cm);
@@ -212,9 +212,15 @@ class PullConflictEditor {
             textarea.value = update.state.doc.toString();
             textarea.dispatchEvent(new Event('change', {bubbles: true}));
           }
+          undoButton.disabled = cm.commands.undoDepth(update.state) === 0;
+          redoButton.disabled = cm.commands.redoDepth(update.state) === 0;
         }),
       ],
     });
+    undoButton.addEventListener('click', () => cm.commands.undo(view));
+    redoButton.addEventListener('click', () => cm.commands.redo(view));
+    undoButton.disabled = cm.commands.undoDepth(view.state) === 0;
+    redoButton.disabled = cm.commands.redoDepth(view.state) === 0;
     view.dom.style.height = 'auto';
     view.dom.style.minHeight = '5rem';
     view.dom.style.maxHeight = '22rem';
@@ -232,6 +238,23 @@ class PullConflictEditor {
 
     // Keep the complete file in one editor so conflict actions appear inline
     // at each marker, matching the interaction in GitHub's conflict editor.
+    const historyToolbar = document.createElement('div');
+    historyToolbar.className = 'tw-flex tw-items-center tw-gap-2';
+    const undoButton = document.createElement('button');
+    undoButton.type = 'button';
+    undoButton.className = 'ui mini button';
+    undoButton.textContent = 'Undo';
+    undoButton.disabled = true;
+    undoButton.title = 'Undo the last editor change (Ctrl+Z)';
+    const redoButton = document.createElement('button');
+    redoButton.type = 'button';
+    redoButton.className = 'ui mini button';
+    redoButton.textContent = 'Redo';
+    redoButton.disabled = true;
+    redoButton.title = 'Redo the last undone editor change (Ctrl+Shift+Z)';
+    historyToolbar.append(undoButton, redoButton);
+    section.append(historyToolbar);
+
     const textarea = document.createElement('textarea');
     textarea.className = 'textarea tw-font-mono';
     textarea.rows = Math.max(8, Math.min(24, file.content.split('\n').length));
@@ -242,7 +265,7 @@ class PullConflictEditor {
     section.append(textarea);
 
     const editorSegment: EditorSegment = {textarea};
-    editorSegment.view = await this.createCodeEditor(textarea, file.path, section);
+    editorSegment.view = await this.createCodeEditor(textarea, file.path, section, undoButton, redoButton);
 
     const deleteLabel = document.createElement('label');
     deleteLabel.className = 'checkbox-label';
@@ -257,7 +280,7 @@ class PullConflictEditor {
     });
     section.append(deleteLabel);
     this.list.append(section);
-    this.editors.set(file.path, {segments: [editorSegment], deleteCheckbox});
+    this.editors.set(file.path, {segments: [editorSegment], deleteCheckbox, undoButton, redoButton});
   }
 
   private async submit() {
