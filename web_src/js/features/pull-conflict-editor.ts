@@ -100,7 +100,7 @@ class PullConflictEditor {
     const loadedLanguage = language ? await language.load() : null;
     const container = document.createElement('div');
     container.className = 'code-editor-container';
-    container.dataset.language = language?.name.toLowerCase() || '';
+    container.setAttribute('data-language', language?.name.toLowerCase() || '');
     parent.insertBefore(container, textarea);
     textarea.hidden = true;
 
@@ -154,6 +154,7 @@ class PullConflictEditor {
       const block = document.createElement('div');
       block.className = 'tw-flex tw-flex-col tw-gap-2';
       const textarea = document.createElement('textarea');
+      const editorSegment: EditorSegment = {textarea};
       textarea.className = 'textarea tw-font-mono';
       textarea.rows = Math.max(3, Math.min(12, segment.content.split('\n').length));
       textarea.spellcheck = false;
@@ -190,7 +191,6 @@ class PullConflictEditor {
         });
       }
       section.append(block);
-      const editorSegment: EditorSegment = {textarea};
       editorSegment.view = await this.createCodeEditor(textarea, file.path, block);
       segments.push(editorSegment);
     }
