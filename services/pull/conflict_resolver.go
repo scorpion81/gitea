@@ -154,9 +154,9 @@ func GetConflictedFileContent(ctx context.Context, pr *issues_model.PullRequest,
 // ResolvedFile holds the resolution for a conflicted file. Set Delete to
 // true to remove the path from the merge result instead of writing Content.
 type ResolvedFile struct {
-	Path    string
-	Content string
-	Delete  bool
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Delete  bool   `json:"delete,omitempty"`
 }
 
 // CommitConflictResolution creates a merge commit on the head branch whose
