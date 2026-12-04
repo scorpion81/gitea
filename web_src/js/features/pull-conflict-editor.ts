@@ -5,7 +5,10 @@ import type {EditorView} from '@codemirror/view';
 
 type ConflictFileResponse = {path: string, content: string};
 type EditorSegment = {textarea: HTMLTextAreaElement, view?: EditorView};
-type FileEditor = {segments: EditorSegment[], deleteCheckbox: HTMLInputElement, undoButton: HTMLButtonElement, redoButton: HTMLButtonElement};
+type FileEditor = {segments: EditorSegment[], deleteCheckbox: HTMLInputElement, undoButton: HTMLButtonElement, redoButton: HTMLButtonElement, resolveButton: HTMLButtonElement, statusLabel: HTMLElement, navStatus: HTMLElement, resolved: boolean};
+
+const countConflictMarkers = (content: string) => content.match(/^<{7,} .+$/gm)?.length ?? 0;
+const hasConflictMarkers = (content: string) => /^(?:<{7,} .+|={7,}|>{7,} .+)$/m.test(content);
 
 class PullConflictEditor {
   private readonly el: HTMLElement;
@@ -72,7 +75,7 @@ class PullConflictEditor {
     }
   }
 
-  private async createCodeEditor(textarea: HTMLTextAreaElement, filename: string, parent: HTMLElement, undoButton: HTMLButtonElement, redoButton: HTMLButtonElement): Promise<EditorView> {
+  private async createCodeEditor(textarea: HTMLTextAreaElement, filename: string, parent: HTMLElement, undoButton: HTMLButtonElement, redoButton: HTMLButtonElement, onDocumentChange: () => void): Promise<EditorView> {
     this.cmPromise ??= importCodemirror();
     const cm = await this.cmPromise;
     const descriptions = buildLanguageDescriptions(cm);
@@ -223,6 +226,7 @@ class PullConflictEditor {
           if (update.docChanged) {
             textarea.value = update.state.doc.toString();
             textarea.dispatchEvent(new Event('change', {bubbles: true}));
+            onDocumentChange();
           }
           undoButton.disabled = cm.commands.undoDepth(update.state) === 0;
           redoButton.disabled = cm.commands.redoDepth(update.state) === 0;
@@ -267,6 +271,15 @@ class PullConflictEditor {
     redoButton.disabled = true;
     redoButton.title = 'Redo the last undone editor change (Ctrl+Shift+Z)';
     historyToolbar.append(undoButton, redoButton);
+    const statusLabel = document.createElement('span');
+    statusLabel.className = 'tw-text-secondary tw-text-sm tw-ml-auto';
+    statusLabel.textContent = 'Unresolved';
+    const resolveButton = document.createElement('button');
+    resolveButton.type = 'button';
+    resolveButton.className = 'ui mini positive button';
+    resolveButton.textContent = 'Mark as resolved';
+    resolveButton.disabled = true;
+    historyToolbar.append(statusLabel, resolveButton);
     section.append(historyToolbar);
 
     const textarea = document.createElement('textarea');
@@ -279,7 +292,13 @@ class PullConflictEditor {
     section.append(textarea);
 
     const editorSegment: EditorSegment = {textarea};
-    editorSegment.view = await this.createCodeEditor(textarea, file.path, section, undoButton, redoButton);
+    const navStatus = document.createElement('span');
+    navStatus.className = 'tw-ml-auto tw-text-xs';
+    const fileEditor: FileEditor = {segments: [editorSegment], deleteCheckbox: undefined as unknown as HTMLInputElement, undoButton, redoButton, resolveButton, statusLabel, navStatus, resolved: false};
+    editorSegment.view = await this.createCodeEditor(textarea, file.path, section, undoButton, redoButton, () => {
+      fileEditor.resolved = false;
+      this.updateFileStatus(file.path);
+    });
 
     const deleteLabel = document.createElement('label');
     deleteLabel.className = 'checkbox-label';
@@ -291,6 +310,7 @@ class PullConflictEditor {
     deleteCheckbox.addEventListener('change', () => {
       textarea.disabled = deleteCheckbox.checked;
       if (editorSegment.view) editorSegment.view.contentDOM.contentEditable = String(!deleteCheckbox.checked);
+      this.updateFileStatus(file.path);
     });
     section.append(deleteLabel);
     this.filePanels.append(section);
@@ -302,12 +322,45 @@ class PullConflictEditor {
     fileButton.title = file.path;
     fileButton.setAttribute('aria-pressed', 'false');
     fileButton.addEventListener('click', () => this.selectFile(file.path));
+    fileButton.append(navStatus);
     this.fileNavigation.append(fileButton);
 
-    this.editors.set(file.path, {segments: [editorSegment], deleteCheckbox, undoButton, redoButton});
+    fileEditor.deleteCheckbox = deleteCheckbox;
+    this.editors.set(file.path, fileEditor);
+    resolveButton.addEventListener('click', () => {
+      if (hasConflictMarkers(editorSegment.view?.state.doc.toString() ?? textarea.value)) return;
+      fileEditor.resolved = true;
+      this.updateFileStatus(file.path);
+    });
+    this.updateFileStatus(file.path);
     if (!this.activeFilePath) this.selectFile(file.path);
   }
 
+
+
+  private updateFileStatus(path: string) {
+    const editor = this.editors.get(path);
+    if (!editor) return;
+    const content = editor.segments.map((segment) => segment.view?.state.doc.toString() ?? segment.textarea.value).join('');
+    const markerCount = countConflictMarkers(content);
+    const deleted = editor.deleteCheckbox.checked;
+    if (deleted) {
+      editor.resolved = true;
+      editor.statusLabel.textContent = 'File will be deleted';
+      editor.navStatus.textContent = 'Deleted';
+      editor.resolveButton.disabled = true;
+    } else if (editor.resolved && markerCount === 0) {
+      editor.statusLabel.textContent = 'Resolved';
+      editor.navStatus.textContent = '✓';
+      editor.resolveButton.disabled = true;
+    } else {
+      editor.resolved = false;
+      editor.statusLabel.textContent = markerCount > 0 ? `${markerCount} unresolved conflict(s)` : 'Ready to mark as resolved';
+      editor.navStatus.textContent = markerCount > 0 ? `(${markerCount})` : '○';
+      editor.resolveButton.disabled = hasConflictMarkers(content);
+    }
+    editor.resolveButton.classList.toggle('positive', !editor.resolveButton.disabled && !editor.resolved);
+  }
 
   private selectFile(path: string) {
     if (!this.filePanels || !this.fileNavigation) return;
@@ -325,6 +378,15 @@ class PullConflictEditor {
 
   private async submit() {
     if (this.editors.size !== this.files.length) return;
+    const unresolvedPath = this.files.find((path) => {
+      const editor = this.editors.get(path)!;
+      return !editor.resolved && !editor.deleteCheckbox.checked;
+    });
+    if (unresolvedPath) {
+      this.status.textContent = 'Mark every file as resolved (or select it for deletion) before committing.';
+      this.selectFile(unresolvedPath);
+      return;
+    }
     this.submitButton.disabled = true;
     this.status.textContent = 'Creating conflict-resolution commit…';
     const files = this.files.map((path) => {
