@@ -906,6 +906,7 @@ func registerWebRoutes(m *web.Router, webAuth *AuthMiddleware) {
 	reqUnitCodeReader := context.RequireUnitReader(unit.TypeCode)
 	reqUnitIssuesReader := context.RequireUnitReader(unit.TypeIssues)
 	reqUnitPullsReader := context.RequireUnitReader(unit.TypePullRequests)
+	reqUnitPullsWriter := context.RequireUnitWriter(unit.TypePullRequests)
 	reqUnitWikiReader := context.RequireUnitReader(unit.TypeWiki)
 	reqUnitWikiWriter := context.RequireUnitWriter(unit.TypeWiki)
 
@@ -1627,6 +1628,8 @@ func registerWebRoutes(m *web.Router, webAuth *AuthMiddleware) {
 			m.Get(".diff", repo.DownloadPullDiff)
 			m.Get(".patch", repo.DownloadPullPatch)
 			m.Get("/merge_box", repo.ViewPullMergeBox)
+			m.Get("/conflicts/file", repo.GetPullConflictedFileContent)
+			m.Post("/conflicts", reqSignIn, reqUnitPullsWriter, context.RepoMustNotBeArchived(), repo.CommitPullConflictResolution)
 			m.Group("/commits", func() {
 				m.Get("", repo.SetWhitespaceBehavior, repo.GetPullDiffStats, repo.ViewPullCommits)
 				m.Get("/list", repo.GetPullCommits)
