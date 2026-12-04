@@ -333,8 +333,9 @@ func CommitConflictResolution(
 	// 6. Push to the actual head repository.
 	pushEnv := repo_module.PushingEnvironment(doer, pr.HeadRepo)
 	if pushErr := git.PushFromLocal(ctx, tmpDir, pr.HeadRepo, git.PushOptions{
-		Branch: newCommitHash + ":" + git.BranchPrefix + pr.HeadBranch,
-		Env:    pushEnv,
+		Branch:         newCommitHash + ":" + git.BranchPrefix + pr.HeadBranch,
+		ForceWithLease: git.BranchPrefix + pr.HeadBranch + ":" + headTipSHA,
+		Env:            pushEnv,
 	}); pushErr != nil {
 		return fmt.Errorf("push to head repo: %w", pushErr)
 	}
