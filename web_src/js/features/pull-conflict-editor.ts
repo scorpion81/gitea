@@ -163,22 +163,46 @@ class PullConflictEditor {
       textarea.setAttribute('aria-label', `Resolved content for ${file.path}`);
       block.append(textarea);
       if (segment.head !== undefined && segment.base !== undefined) {
-        block.classList.add('tw-rounded', 'tw-border', 'tw-p-2');
-        const toolbar = document.createElement('div');
-        toolbar.className = 'tw-flex tw-flex-wrap tw-items-center tw-gap-2';
-        const label = document.createElement('strong');
-        label.className = 'tw-text-sm';
-        label.textContent = 'Resolve this conflict';
+        block.classList.add('tw-rounded', 'tw-border', 'tw-p-3');
+        const comparison = document.createElement('div');
+        comparison.className = 'tw-grid tw-grid-cols-1 md:tw-grid-cols-2 tw-gap-3';
+
+        const sourcePanel = document.createElement('div');
+        sourcePanel.className = 'tw-min-w-0 tw-flex tw-flex-col tw-gap-2';
+        const sourceHeading = document.createElement('strong');
+        sourceHeading.className = 'tw-text-sm tw-text-green';
+        sourceHeading.textContent = `Source: ${this.sourceBranch}`;
+        const sourceContent = document.createElement('pre');
+        sourceContent.className = 'tw-overflow-auto tw-whitespace-pre-wrap tw-break-words tw-rounded tw-border tw-p-3 tw-font-mono tw-text-sm';
+        sourceContent.style.maxHeight = '18rem';
+        sourceContent.textContent = segment.head;
+
+        const targetPanel = document.createElement('div');
+        targetPanel.className = 'tw-min-w-0 tw-flex tw-flex-col tw-gap-2';
+        const targetHeading = document.createElement('strong');
+        targetHeading.className = 'tw-text-sm tw-text-blue';
+        targetHeading.textContent = `Target: ${this.targetBranch}`;
+        const targetContent = document.createElement('pre');
+        targetContent.className = 'tw-overflow-auto tw-whitespace-pre-wrap tw-break-words tw-rounded tw-border tw-p-3 tw-font-mono tw-text-sm';
+        targetContent.style.maxHeight = '18rem';
+        targetContent.textContent = segment.base;
+
         const useHead = document.createElement('button');
         useHead.type = 'button';
         useHead.className = 'ui button';
-        useHead.textContent = `Accept source: ${this.sourceBranch}`;
+        useHead.textContent = 'Source übernehmen →';
         const useBase = document.createElement('button');
         useBase.type = 'button';
         useBase.className = 'ui button';
-        useBase.textContent = `Accept target: ${this.targetBranch}`;
-        toolbar.append(label, useHead, useBase);
-        block.prepend(toolbar);
+        useBase.textContent = '← Target übernehmen';
+        sourcePanel.append(sourceHeading, sourceContent, useHead);
+        targetPanel.append(targetHeading, targetContent, useBase);
+        comparison.append(sourcePanel, targetPanel);
+
+        const resultHeading = document.createElement('strong');
+        resultHeading.className = 'tw-text-sm';
+        resultHeading.textContent = 'Merge-Ergebnis (editierbar)';
+        block.prepend(comparison, resultHeading);
         useHead.addEventListener('click', () => {
           const view = editorSegment.view;
           if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: segment.head!}});
