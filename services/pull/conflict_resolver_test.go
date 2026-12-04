@@ -237,7 +237,7 @@ func TestCommitConflictResolutionCanDeleteFile(t *testing.T) {
 	pr.MergeBase = ""
 	pr.HeadCommitID = ""
 	require.NoError(t, checkPullRequestMergeableByTmpRepo(t.Context(), pr))
-	assert.Equal(t, issues_model.PullRequestStatusMergeable, pr.Status)
+	assert.True(t, pr.IsStatusMergeable(), "PR should be mergeable or empty after deleting the conflicted file")
 	assert.Empty(t, pr.ConflictedFiles)
 
 	treeEntry, _, err := gitcmd.NewCommand("ls-tree").
