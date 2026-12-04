@@ -51,9 +51,14 @@ committer Test <test@example.com> 0 +0000
 data 17
 add conflict.txt
 M 100644 inline %[3]s
-data 39
+data 107
 ancestor first
-context
+context one
+context two
+context three
+context four
+context five
+context six
 ancestor second
 
 commit refs/heads/%[1]s
@@ -63,9 +68,14 @@ data 16
 base branch edit
 from :1
 M 100644 inline %[3]s
-data 38
+data 106
 base version
-context
+context one
+context two
+context three
+context four
+context five
+context six
 base version two
 M 100644 inline base-only.txt
 data 21
@@ -81,9 +91,14 @@ data 16
 head branch edit
 from :1
 M 100644 inline %[3]s
-data 38
+data 106
 head version
-context
+context one
+context two
+context three
+context four
+context five
+context six
 head version two
 `, baseBranch, headBranch, conflictFile)
 	require.NoError(t, gitcmd.NewCommand("fast-import").WithDir(repoPath).
