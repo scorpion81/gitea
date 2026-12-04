@@ -51,12 +51,12 @@ class PullConflictEditor {
     this.submitButton.disabled = true;
     this.status.textContent = 'Loading conflicted files…';
     this.list.replaceChildren();
-    this.list.className = 'tw-flex tw-flex-col tw-gap-3';
+    this.list.className = 'tw-flex tw-flex-row tw-items-start tw-gap-4';
     this.fileNavigation = document.createElement('nav');
-    this.fileNavigation.className = 'tw-flex tw-flex-wrap tw-gap-2';
+    this.fileNavigation.className = 'tw-flex tw-flex-col tw-gap-1 tw-w-64 tw-shrink-0';
     this.fileNavigation.setAttribute('aria-label', 'Conflicted files');
     this.filePanels = document.createElement('div');
-    this.filePanels.className = 'tw-min-w-0';
+    this.filePanels.className = 'tw-flex-1 tw-min-w-0';
     this.list.append(this.fileNavigation, this.filePanels);
     try {
       const results = await Promise.all(this.files.map(async (path) => {
@@ -83,6 +83,7 @@ class PullConflictEditor {
     container.setAttribute('data-language', language?.name.toLowerCase() || '');
     parent.insertBefore(container, textarea);
     textarea.hidden = true;
+    textarea.style.display = 'none';
 
     const view = new cm.view.EditorView({
       doc: textarea.value,
@@ -296,7 +297,7 @@ class PullConflictEditor {
 
     const fileButton = document.createElement('button');
     fileButton.type = 'button';
-    fileButton.className = 'ui button';
+    fileButton.className = 'ui button tw-w-full tw-text-left tw-justify-start tw-break-all';
     fileButton.textContent = file.path;
     fileButton.title = file.path;
     fileButton.setAttribute('aria-pressed', 'false');
