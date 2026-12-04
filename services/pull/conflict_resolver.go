@@ -80,7 +80,7 @@ func GetConflictedFileContent(ctx context.Context, pr *issues_model.PullRequest,
 		return "", fmt.Errorf("resolve file %q in merge base: %w", filePath, refErr)
 	}
 
-	baseBlobSHA, refErr = getBlobSHAFromRef(ctx, baseRepoPath, baseTipSHA, filePath)
+	baseBlobSHA, refErr := getBlobSHAFromRef(ctx, baseRepoPath, baseTipSHA, filePath)
 	if refErr != nil {
 		return "", fmt.Errorf("file %q not found in base branch: %w", filePath, refErr)
 	}
