@@ -1,6 +1,8 @@
 import '../fomantic/build/fomantic.js';
 import '../css/index.css';
 
+import './features/pull-conflict-editor.ts';
+
 import {initDashboardRepoList} from './features/dashboard.ts';
 import {initGlobalCopyToClipboardListener} from './modules/clipboard.ts';
 import {initCopyContent} from './features/copycontent.ts';
