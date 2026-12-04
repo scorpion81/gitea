@@ -31,6 +31,31 @@
 					>{{ctx.Locale.Tr "repo.pulls.merge_queue.remove"}}</button>
 				{{end}}
 			</div>
+			{{if and (gt (len $issue.PullRequest.ConflictedFiles) 0) $.HasIssuesOrPullsWritePermission}}
+				<div class="item">
+					<button type="button" class="ui button" data-pull-conflict-editor-toggle>
+						{{ctx.Locale.Tr "repo.pulls.resolve_conflicts"}}
+					</button>
+				</div>
+				<div class="item tw-hidden" data-global-init="initPullConflictEditor"
+					data-pull-conflict-files="{{JsonUtils.EncodeToString $issue.PullRequest.ConflictedFiles}}"
+					data-pull-conflict-file-url="{{$issue.Link}}/conflicts/file"
+					data-pull-conflict-submit-url="{{$issue.Link}}/conflicts">
+					<div class="tw-w-full tw-flex tw-flex-col tw-gap-3">
+						<p>{{ctx.Locale.Tr "repo.pulls.resolve_conflicts_help"}}</p>
+						<div data-pull-conflict-file-list></div>
+					<label class="tw-flex tw-flex-col tw-gap-1">
+						<span>{{ctx.Locale.Tr "repo.pulls.conflict_resolution_commit_message"}}</span>
+						<input type="text" data-pull-conflict-commit-message value="{{ctx.Locale.Tr "repo.pulls.conflict_resolution_commit_message_default"}}">
+					</label>
+					<div class="tw-flex tw-gap-2">
+						<button type="button" class="ui primary button" data-pull-conflict-submit disabled>{{ctx.Locale.Tr "repo.pulls.resolve_conflicts_commit"}}</button>
+						<button type="button" class="ui button" data-pull-conflict-cancel>{{ctx.Locale.Tr "cancel"}}</button>
+					</div>
+					<div role="status" aria-live="polite" data-pull-conflict-status></div>
+				</div>
+				</div>
+			{{end}}
 			{{if $mergeBoxData.BlockedSection}}
 				<div class="item">{{template "repo/issue/view_content/pull_merge_section" (dict "MergeBoxSection" $mergeBoxData.BlockedSection)}}</div>
 			{{end}}
