@@ -164,6 +164,9 @@ func CommitConflictResolution(
 	if len(pr.ConflictedFiles) == 0 {
 		return fmt.Errorf("pull request has no conflicted files")
 	}
+	if len(resolvedFiles) == 0 {
+		return fmt.Errorf("no conflict resolutions provided")
+	}
 	conflicted := make(map[string]struct{}, len(pr.ConflictedFiles))
 	for _, filePath := range pr.ConflictedFiles {
 		conflicted[filePath] = struct{}{}
