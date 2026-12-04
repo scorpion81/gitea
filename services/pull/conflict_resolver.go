@@ -151,7 +151,8 @@ func GetConflictedFileContent(ctx context.Context, pr *issues_model.PullRequest,
 	return string(content), nil
 }
 
-// ResolvedFile holds the path and resolved content for a conflicted file.
+// ResolvedFile holds the resolution for a conflicted file. Set Delete to
+// true to remove the path from the merge result instead of writing Content.
 type ResolvedFile struct {
 	Path    string
 	Content string
