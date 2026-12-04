@@ -252,16 +252,22 @@ func CommitConflictResolution(
 			}
 		}
 
-		// Remove all existing index stages for this path first. A three-way
-		// read-tree leaves stages 1/2/3 for conflicted paths; merely adding a
-		// stage-0 cache entry can leave those unmerged stages behind.
-		if gitErr := gitcmd.NewCommand("update-index", "--force-remove", "--").
-			AddDynamicArguments(f.Path).
-			WithDir(tmpDir).RunWithStderr(ctx); gitErr != nil {
-			return fmt.Errorf("update-index force-remove %s: %w", f.Path, gitErr)
-		}
-		if gitErr := gitcmd.NewCommand("update-index", "--add", "--cacheinfo").
-			AddDynamicArguments(mode + "," + blobHash + "," + f.Path).
+		// Remove all unmerged index stages and add the resolved file as
+		// stage 0. --index-info works with bare repositories.
+		zeroHash := strings.Repeat("0", len(blobHash))
+		indexInfo := fmt.Sprintf(
+			"0 %s 1\t%s\n"+
+				"0 %s 2\t%s\n"+
+				"0 %s 3\t%s\n"+
+				"%s %s 0\t%s\n",
+			zeroHash, f.Path,
+			zeroHash, f.Path,
+			zeroHash, f.Path,
+			mode, blobHash, f.Path,
+		)
+
+		if gitErr := gitcmd.NewCommand("update-index", "--index-info").
+			WithStdinBytes([]byte(indexInfo)).
 			WithDir(tmpDir).RunWithStderr(ctx); gitErr != nil {
 			return fmt.Errorf("update-index %s: %w", f.Path, gitErr)
 		}
