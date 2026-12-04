@@ -215,8 +215,18 @@ func CommitConflictResolution(
 	if mergeBaseSHA == "" {
 		return fmt.Errorf("merge-base returned an empty commit")
 	}
+	// read-tree's three-way merge mode requires a worktree context, even
+	// though it only updates the index when -u is not specified. Keep that
+	// worktree separate from the bare git directory.
+	workTreeDir, workTreeErr := os.MkdirTemp("", "gitea-conflict-worktree-*")
+	if workTreeErr != nil {
+		return fmt.Errorf("create temporary worktree: %w", workTreeErr)
+	}
+	defer os.RemoveAll(workTreeDir)
+
 	if gitErr := gitcmd.NewCommand("read-tree", "-m").
 		AddDynamicArguments(mergeBaseSHA, headTipSHA, baseTipSHA).
+		WithEnv([]string{"GIT_WORK_TREE=" + workTreeDir}).
 		WithDir(tmpDir).RunWithStderr(ctx); gitErr != nil {
 		return fmt.Errorf("read-tree three-way merge: %w", gitErr)
 	}
