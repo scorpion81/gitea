@@ -262,7 +262,7 @@ func TestCommitConflictResolutionRejectsUntrustedPaths(t *testing.T) {
 		},
 		{
 			name:  "newline in path",
-			files: []ResolvedFile{{Path: conflictFile + "\\nbase-only.txt", Content: "overwritten"}},
+			files: []ResolvedFile{{Path: conflictFile + "\nbase-only.txt", Content: "overwritten"}},
 		},
 		{
 			name:  "path traversal",
