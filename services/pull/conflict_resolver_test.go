@@ -13,6 +13,7 @@ import (
 	issues_model "gitea.dev/models/issues"
 	"gitea.dev/models/unittest"
 	user_model "gitea.dev/models/user"
+	"gitea.dev/modules/git"
 	"gitea.dev/modules/git/gitcmd"
 	"gitea.dev/modules/git/gitrepo"
 
@@ -286,4 +287,58 @@ func TestCommitConflictResolutionRejectsUntrustedPaths(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+// TestConflictResolutionPushRejectsStaleHead verifies that the lease used by
+// conflict resolution rejects a push if the target branch moved after its
+// original tip was read.
+func TestConflictResolutionPushRejectsStaleHead(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	sourcePath := filepath.Join(root, "source")
+	targetPath := filepath.Join(root, "target.git")
+
+	require.NoError(t, git.InitRepositoryLocal(ctx, sourcePath, false, "sha1", "main"))
+	require.NoError(t, git.InitRepositoryLocal(ctx, targetPath, true, "sha1", "main"))
+
+	for _, setting := range [][]string{
+		{"user.name", "Gitea Test"},
+		{"user.email", "gitea-test@example.com"},
+	} {
+		require.NoError(t, gitcmd.NewCommand("config").AddArguments(setting...).
+			WithDir(sourcePath).RunWithStderr(ctx))
+	}
+
+	commitFile := func(content string) string {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(sourcePath, "file.txt"), []byte(content), 0o644))
+		require.NoError(t, gitcmd.NewCommand("add", "file.txt").WithDir(sourcePath).RunWithStderr(ctx))
+		require.NoError(t, gitcmd.NewCommand("commit", "-m", content).WithDir(sourcePath).RunWithStderr(ctx))
+		sha, _, err := gitcmd.NewCommand("rev-parse", "HEAD").WithDir(sourcePath).RunStdString(ctx)
+		require.NoError(t, err)
+		return strings.TrimSpace(sha)
+	}
+
+	originalTip := commitFile("original")
+	target := gitrepo.RepositoryUnmanaged(targetPath)
+	require.NoError(t, git.PushFromLocal(ctx, sourcePath, target, git.PushOptions{
+		Branch: originalTip + ":" + git.BranchPrefix + "main",
+	}))
+
+	advancedTip := commitFile("advanced")
+	require.NoError(t, git.PushFromLocal(ctx, sourcePath, target, git.PushOptions{
+		Branch: advancedTip + ":" + git.BranchPrefix + "main",
+	}))
+
+	resolutionTip := commitFile("resolution")
+	err := git.PushFromLocal(ctx, sourcePath, target, git.PushOptions{
+		Branch:         resolutionTip + ":" + git.BranchPrefix + "main",
+		ForceWithLease: git.BranchPrefix + "main:" + originalTip,
+	})
+	require.Error(t, err, "push must fail when the target branch no longer matches the expected tip")
+
+	actualTip, _, err := gitcmd.NewCommand("rev-parse", git.BranchPrefix+"main").
+		WithDir(targetPath).RunStdString(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, advancedTip, strings.TrimSpace(actualTip), "the concurrent branch update must remain intact")
 }
