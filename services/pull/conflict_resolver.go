@@ -138,15 +138,19 @@ func GetConflictedFileContent(ctx context.Context, pr *issues_model.PullRequest,
 		AddDynamicArguments(pr.BaseBranch).
 		AddDynamicArguments(headFile, ancestorFile, baseFile).
 		WithDir(baseRepoPath).RunWithStderr(ctx)
-	// git merge-file exits with status 1 when it successfully writes conflict
-	// markers. Any other non-zero status indicates an actual execution error.
-	if mergeErr != nil && !gitcmd.IsErrorExitCode(mergeErr, 1) {
-		return "", fmt.Errorf("merge conflicted file %q: %w", filePath, mergeErr)
-	}
 
 	content, readErr := os.ReadFile(headFile)
 	if readErr != nil {
 		return "", fmt.Errorf("read merged file: %w", readErr)
+	}
+	// git merge-file returns the number of conflict hunks as its exit status,
+	// not a fixed status of 1. Treat a non-zero status as an expected conflict
+	// only when it matches the number of conflict markers written to the file.
+	if mergeErr != nil {
+		conflictCount := strings.Count(string(content), "<<<<<<<")
+		if conflictCount == 0 || !gitcmd.IsErrorExitCode(mergeErr, conflictCount) {
+			return "", fmt.Errorf("merge conflicted file %q: %w", filePath, mergeErr)
+		}
 	}
 	return string(content), nil
 }
