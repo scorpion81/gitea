@@ -33,11 +33,10 @@ func TestParseRemoteAddrSSHUsername(t *testing.T) {
 			remoteAddr: "ssh://example.com/team/repo.git",
 			want:       "ssh://example.com/team/repo.git",
 		},
-		{
-			name:         "separate username for SCP syntax",
-			remoteAddr:   "example.com:team/repo.git",
-			authUsername: "git",
-			want:         "ssh://git@example.com:22/team/repo.git",
+ 		{
+			name:       "normalize DNS SCP syntax",
+			remoteAddr: "git@example.com:team/repo.git",
+			want:       "ssh://git@example.com/team/repo.git",
 		},
 	}
 
