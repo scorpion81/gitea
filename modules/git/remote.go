@@ -93,6 +93,15 @@ func ParseRemoteAddr(remoteAddr, authUsername, authPassword string) (string, err
 	// converts SCP syntax to an ssh:// URL, so the checked port is the port
 	// passed to OpenSSH instead of a potentially overridden default.
 	if parsed, err := giturl.ParseGitURL(remoteAddr); err == nil && parsed.Scheme == "ssh" {
+		// Drop an explicitly empty password from SSH URL userinfo. Git
+		// misinterprets ssh://user:@host:port/path as SCP-like syntax and
+		// passes "host:port" to OpenSSH as the hostname.
+		if parsed.User != nil {
+			if password, hasPassword := parsed.User.Password(); hasPassword && password == "" {
+				parsed.User = url.User(parsed.User.Username())
+			}
+		}
+
 		// The migration username field also supplies the SSH account when the
 		// remote address does not already specify one.
 		if parsed.User == nil && authUsername != "" {
