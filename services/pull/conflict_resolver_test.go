@@ -51,8 +51,10 @@ committer Test <test@example.com> 0 +0000
 data 17
 add conflict.txt
 M 100644 inline %[3]s
-data 8
-ancestor
+data 39
+ancestor first
+context
+ancestor second
 
 commit refs/heads/%[1]s
 mark :2
@@ -61,8 +63,10 @@ data 16
 base branch edit
 from :1
 M 100644 inline %[3]s
-data 12
+data 38
 base version
+context
+base version two
 M 100644 inline base-only.txt
 data 21
 base-only from base
@@ -77,8 +81,10 @@ data 16
 head branch edit
 from :1
 M 100644 inline %[3]s
-data 12
+data 38
 head version
+context
+head version two
 `, baseBranch, headBranch, conflictFile)
 	require.NoError(t, gitcmd.NewCommand("fast-import").WithDir(repoPath).
 		WithStdinBytes([]byte(fastImport)).RunWithStderr(t.Context()))
@@ -137,6 +143,11 @@ func TestGetConflictedFileContent(t *testing.T) {
 	// Both sides' content must appear.
 	assert.Contains(t, content, "head version")
 	assert.Contains(t, content, "base version")
+	assert.Equal(t, 2, strings.Count(content, "<<<<<<<"), "both conflict blocks must be returned")
+	assert.Equal(t, 2, strings.Count(content, "======="), "both conflict separators must be returned")
+	assert.Equal(t, 2, strings.Count(content, ">>>>>>>"), "both conflict endings must be returned")
+	assert.Contains(t, content, "head version two")
+	assert.Contains(t, content, "base version two")
 }
 
 // TestGetConflictedFileContentNotConflicted verifies that an error is returned
