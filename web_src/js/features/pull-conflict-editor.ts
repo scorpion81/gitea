@@ -1,8 +1,10 @@
 import {GET, POST} from '../modules/fetch.ts';
 import {registerGlobalInitFunc} from '../modules/observer.ts';
+import {buildLanguageDescriptions, importCodemirror} from '../modules/codeeditor/main.ts';
+import type {EditorView} from '@codemirror/view';
 
 type ConflictFileResponse = {path: string, content: string};
-type EditorSegment = {textarea: HTMLTextAreaElement};
+type EditorSegment = {textarea: HTMLTextAreaElement, view?: EditorView};
 type FileEditor = {segments: EditorSegment[], deleteCheckbox: HTMLInputElement};
 
 class PullConflictEditor {
@@ -16,6 +18,7 @@ class PullConflictEditor {
   private readonly sourceBranch: string;
   private readonly targetBranch: string;
   private readonly editors = new Map<string, FileEditor>();
+  private cmPromise: ReturnType<typeof importCodemirror> | undefined;
 
   constructor(el: HTMLElement) {
     this.el = el;
@@ -50,7 +53,7 @@ class PullConflictEditor {
         if (!response.ok) throw new Error(`Could not load ${path}: HTTP ${response.status}`);
         return await response.json() as ConflictFileResponse;
       }));
-      for (const file of results) this.addFileEditor(file);
+      for (const file of results) await this.addFileEditor(file);
       this.submitButton.disabled = false;
       this.status.textContent = '';
     } catch (error) {
@@ -89,45 +92,109 @@ class PullConflictEditor {
     return segments;
   }
 
-  private addFileEditor(file: ConflictFileResponse) {
+  private async createCodeEditor(textarea: HTMLTextAreaElement, filename: string, parent: HTMLElement): Promise<EditorView> {
+    this.cmPromise ??= importCodemirror();
+    const cm = await this.cmPromise;
+    const descriptions = buildLanguageDescriptions(cm);
+    const language = cm.language.LanguageDescription.matchFilename(descriptions, filename);
+    const loadedLanguage = language ? await language.load() : null;
+    const container = document.createElement('div');
+    container.className = 'code-editor-container';
+    container.dataset.language = language?.name.toLowerCase() || '';
+    parent.insertBefore(container, textarea);
+    textarea.hidden = true;
+
+    const view = new cm.view.EditorView({
+      doc: textarea.value,
+      parent: container,
+      extensions: [
+        cm.view.lineNumbers(),
+        cm.view.highlightActiveLineGutter(),
+        cm.view.highlightActiveLine(),
+        cm.view.highlightSpecialChars(),
+        cm.view.drawSelection(),
+        cm.view.dropCursor(),
+        cm.view.rectangularSelection(),
+        cm.view.keymap.of([
+          ...cm.vscodeKeymap.vscodeKeymap,
+          ...cm.search.searchKeymap,
+          cm.commands.indentWithTab,
+        ]),
+        cm.state.EditorState.allowMultipleSelections.of(true),
+        cm.language.indentOnInput(),
+        cm.language.syntaxHighlighting(cm.highlight.classHighlighter),
+        cm.language.bracketMatching(),
+        cm.commands.history(),
+        cm.view.EditorView.lineWrapping,
+        loadedLanguage ?? [],
+        cm.view.EditorView.updateListener.of((update) => {
+          if (update.docChanged) {
+            textarea.value = update.state.doc.toString();
+            textarea.dispatchEvent(new Event('change', {bubbles: true}));
+          }
+        }),
+      ],
+    });
+    view.dom.style.height = 'auto';
+    view.dom.style.minHeight = '5rem';
+    view.dom.style.maxHeight = '22rem';
+    view.dom.style.overflowY = 'auto';
+    return view;
+  }
+
+  private async addFileEditor(file: ConflictFileResponse) {
     const section = document.createElement('section');
-    section.className = 'tw-flex tw-flex-col tw-gap-3';
+    section.className = 'tw-flex tw-flex-col tw-gap-3 tw-border tw-rounded tw-p-3';
     const heading = document.createElement('h4');
     heading.className = 'tw-font-semibold tw-break-all';
     heading.textContent = file.path;
     section.append(heading);
     const segments: EditorSegment[] = [];
     for (const segment of this.parseSegments(file.content)) {
+      const block = document.createElement('div');
+      block.className = 'tw-flex tw-flex-col tw-gap-2';
       const textarea = document.createElement('textarea');
       textarea.className = 'textarea tw-font-mono';
       textarea.rows = Math.max(3, Math.min(12, segment.content.split('\n').length));
       textarea.spellcheck = false;
       textarea.value = segment.head === undefined ? segment.content : segment.head;
+      textarea.defaultValue = textarea.value;
       textarea.setAttribute('aria-label', `Resolved content for ${file.path}`);
-      segments.push({textarea});
+      block.append(textarea);
       if (segment.head !== undefined && segment.base !== undefined) {
-        const conflict = document.createElement('div');
-        conflict.className = 'tw-flex tw-flex-col tw-gap-2 tw-rounded tw-border tw-p-3';
+        block.classList.add('tw-rounded', 'tw-border', 'tw-p-2');
+        const toolbar = document.createElement('div');
+        toolbar.className = 'tw-flex tw-flex-wrap tw-items-center tw-gap-2';
         const label = document.createElement('strong');
-        label.textContent = 'Choose a version for this conflict';
-        const actions = document.createElement('div');
-        actions.className = 'tw-flex tw-flex-wrap tw-gap-2';
+        label.className = 'tw-text-sm';
+        label.textContent = 'Resolve this conflict';
         const useHead = document.createElement('button');
         useHead.type = 'button';
         useHead.className = 'ui button';
-        useHead.textContent = `Use source: ${this.sourceBranch}`;
-        useHead.addEventListener('click', () => textarea.value = segment.head!);
+        useHead.textContent = `Accept source: ${this.sourceBranch}`;
         const useBase = document.createElement('button');
         useBase.type = 'button';
         useBase.className = 'ui button';
-        useBase.textContent = `Use target: ${this.targetBranch}`;
-        useBase.addEventListener('click', () => textarea.value = segment.base!);
-        actions.append(useHead, useBase);
-        conflict.append(label, actions, textarea);
-        section.append(conflict);
-      } else {
-        section.append(textarea);
+        useBase.textContent = `Accept target: ${this.targetBranch}`;
+        toolbar.append(label, useHead, useBase);
+        block.prepend(toolbar);
+        const initial = segment.head;
+        useHead.addEventListener('click', () => {
+          const view = editorSegment.view;
+          if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: segment.head!}});
+          else textarea.value = segment.head!;
+        });
+        useBase.addEventListener('click', () => {
+          const view = editorSegment.view;
+          if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: segment.base!}});
+          else textarea.value = segment.base!;
+        });
+        void initial;
       }
+      section.append(block);
+      const editorSegment: EditorSegment = {textarea};
+      editorSegment.view = await this.createCodeEditor(textarea, file.path, block);
+      segments.push(editorSegment);
     }
     const deleteLabel = document.createElement('label');
     deleteLabel.className = 'checkbox-label';
@@ -137,7 +204,10 @@ class PullConflictEditor {
     deleteText.textContent = 'Delete this file in the merge result';
     deleteLabel.append(deleteCheckbox, deleteText);
     deleteCheckbox.addEventListener('change', () => {
-      for (const segment of segments) segment.textarea.disabled = deleteCheckbox.checked;
+      for (const segment of segments) {
+        segment.textarea.disabled = deleteCheckbox.checked;
+        if (segment.view) segment.view.contentDOM.contentEditable = String(!deleteCheckbox.checked);
+      }
     });
     section.append(deleteLabel);
     this.list.append(section);
@@ -152,7 +222,7 @@ class PullConflictEditor {
       const editor = this.editors.get(path)!;
       return {
         path,
-        content: editor.segments.map((segment) => segment.textarea.value).join(''),
+        content: editor.segments.map((segment) => segment.view?.state.doc.toString() ?? segment.textarea.value).join(''),
         delete: editor.deleteCheckbox.checked,
       };
     });
