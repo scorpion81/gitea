@@ -61,9 +61,9 @@ class PullConflictEditor {
     }
   }
 
-  private parseSegments(content: string): Array<{content: string, head?: string, base?: string, startMarker?: string, separatorMarker?: string, endMarker?: string}> {
+  private parseSegments(content: string): Array<{content: string, head?: string, base?: string, rawConflict?: string, startMarker?: string, separatorMarker?: string, endMarker?: string}> {
     const lines = content.match(/[^\n]*\n|[^\n]+$/g) || [];
-    const segments: Array<{content: string, head?: string, base?: string, startMarker?: string, separatorMarker?: string, endMarker?: string}> = [];
+    const segments: Array<{content: string, head?: string, base?: string, rawConflict?: string, startMarker?: string, separatorMarker?: string, endMarker?: string}> = [];
     let plainStart = 0;
     let index = 0;
 
@@ -104,6 +104,7 @@ class PullConflictEditor {
       if (index > plainStart) segments.push({content: lines.slice(plainStart, index).join('')});
       segments.push({
         content: '',
+        rawConflict: lines.slice(index, end + 1).join(''),
         startMarker: lines[index].trimEnd(),
         head: lines.slice(index + 1, separator).join(''),
         separatorMarker: lines[separator].trimEnd(),
@@ -200,6 +201,14 @@ class PullConflictEditor {
         const markerEnd = document.createElement('code');
         markerEnd.className = 'tw-text-xs tw-text-secondary';
         markerEnd.textContent = segment.endMarker || `>>>>>>> ${this.targetBranch}`;
+        const rawHeading = document.createElement('strong');
+        rawHeading.className = 'tw-text-sm';
+        rawHeading.textContent = 'Ursprünglicher Konfliktblock (mit Git-Konfliktmarkern)';
+        const rawConflict = document.createElement('pre');
+        rawConflict.className = 'tw-overflow-auto tw-whitespace-pre-wrap tw-break-words tw-rounded tw-border tw-p-3 tw-font-mono tw-text-sm';
+        rawConflict.style.maxHeight = '22rem';
+        rawConflict.textContent = segment.rawConflict || '';
+
         const comparison = document.createElement('div');
         comparison.className = 'tw-grid tw-grid-cols-1 md:tw-grid-cols-2 tw-gap-3';
 
@@ -231,14 +240,18 @@ class PullConflictEditor {
         useBase.type = 'button';
         useBase.className = 'ui button';
         useBase.textContent = '← Target übernehmen';
-        sourcePanel.append(sourceHeading, sourceContent, useHead);
+        const useBoth = document.createElement('button');
+        useBoth.type = 'button';
+        useBoth.className = 'ui button';
+        useBoth.textContent = 'Beides übernehmen';
+        sourcePanel.append(sourceHeading, sourceContent, useHead, useBoth);
         targetPanel.append(targetHeading, targetContent, useBase);
         comparison.append(sourcePanel, targetPanel);
 
         const resultHeading = document.createElement('strong');
         resultHeading.className = 'tw-text-sm';
         resultHeading.textContent = 'Merge-Ergebnis (editierbar)';
-        block.prepend(markerStart, comparison, markerSeparator, resultHeading);
+        block.prepend(rawHeading, rawConflict, markerStart, comparison, markerSeparator, resultHeading);
         block.append(markerEnd);
         useHead.addEventListener('click', () => {
           const view = editorSegment.view;
@@ -249,6 +262,15 @@ class PullConflictEditor {
           const view = editorSegment.view;
           if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: segment.base!}});
           else textarea.value = segment.base!;
+        });
+        useBoth.addEventListener('click', () => {
+          const head = segment.head!;
+          const base = segment.base!;
+          const separator = head && base && !head.endsWith('\n') && !head.endsWith('\r') ? '\n' : '';
+          const combined = head + separator + base;
+          const view = editorSegment.view;
+          if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: combined}});
+          else textarea.value = combined;
         });
       }
       section.append(block);
