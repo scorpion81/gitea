@@ -97,13 +97,20 @@ head version
 
 func deleteFileOnBranch(t *testing.T, pr *issues_model.PullRequest, branch, filePath string) {
 	t.Helper()
+	repoPath := gitrepo.RepoLocalPath(pr.BaseRepo)
+	parent, _, err := gitcmd.NewCommand("rev-parse").
+		AddDynamicArguments(git.BranchPrefix + branch).
+		WithDir(repoPath).RunStdString(t.Context())
+	require.NoError(t, err)
+	parent = strings.TrimSpace(parent)
+
 	message := "delete conflicted file"
 	fastImport := fmt.Sprintf(
-		"commit refs/heads/%s\ncommitter Test <test@example.com> 0 +0000\ndata %d\n%s\nfrom refs/heads/%s\nD %s\n",
-		branch, len(message), message, branch, filePath,
+		"commit refs/heads/%s\ncommitter Test <test@example.com> 0 +0000\ndata %d\n%s\nfrom %s\nD %s\n",
+		branch, len(message), message, parent, filePath,
 	)
 	require.NoError(t, gitcmd.NewCommand("fast-import").
-		WithDir(gitrepo.RepoLocalPath(pr.BaseRepo)).
+		WithDir(repoPath).
 		WithStdinBytes([]byte(fastImport)).RunWithStderr(t.Context()))
 }
 
