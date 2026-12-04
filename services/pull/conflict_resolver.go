@@ -125,12 +125,17 @@ func GetConflictedFileContent(ctx context.Context, pr *issues_model.PullRequest,
 	// current = head file  -> labeled HeadBranch in <<<<<<< line
 	// other   = base file  -> labeled BaseBranch in >>>>>>> line
 	// Non-zero exit is expected when conflicts remain unresolvable.
-	_ = gitcmd.NewCommand("merge-file", "-L").
+	mergeErr := gitcmd.NewCommand("merge-file", "-L").
 		AddDynamicArguments(pr.HeadBranch).
 		AddArguments("-L", "base", "-L").
 		AddDynamicArguments(pr.BaseBranch).
 		AddDynamicArguments(headFile, ancestorFile, baseFile).
 		WithDir(baseRepoPath).RunWithStderr(ctx)
+	// git merge-file exits with status 1 when it successfully writes conflict
+	// markers. Any other non-zero status indicates an actual execution error.
+	if mergeErr != nil && !gitcmd.IsErrorExitCode(mergeErr, 1) {
+		return "", fmt.Errorf("merge conflicted file %q: %w", filePath, mergeErr)
+	}
 
 	content, readErr := os.ReadFile(headFile)
 	if readErr != nil {
