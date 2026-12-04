@@ -107,8 +107,10 @@ func ParseRemoteAddr(remoteAddr, authUsername, authPassword string) (string, err
 				port = "22"
 			}
 			parsed.Host = net.JoinHostPort(host, port)
-			remoteAddr = parsed.URL.String()
 		}
+		// Normalize SCP syntax to an ssh:// URL as well, so URL validation
+		// sees the SSH scheme for both IP literals and DNS names.
+		remoteAddr = parsed.URL.String()
 	}
 
 	return remoteAddr, nil
