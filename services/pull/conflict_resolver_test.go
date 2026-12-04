@@ -235,3 +235,55 @@ func mockCheckQueue(t *testing.T) {
 	AddPullRequestToCheckQueue = func(int64) {}
 	t.Cleanup(func() { AddPullRequestToCheckQueue = orig })
 }
+
+
+// TestCommitConflictResolutionRejectsUntrustedPaths verifies that callers
+// cannot modify files outside the pull request's conflict list or exploit the
+// line-oriented update-index input format.
+func TestCommitConflictResolutionRejectsUntrustedPaths(t *testing.T) {
+	require.NoError(t, unittest.PrepareTestDatabase())
+	pr, conflictFile := setupConflictPR(t)
+	doer := unittest.AssertExistsAndLoadBean(t, &user_model.User{ID: 2})
+
+	tests := []struct {
+		name  string
+		files []ResolvedFile
+	}{
+		{
+			name:  "non-conflicted file",
+			files: []ResolvedFile{{Path: "base-only.txt", Content: "overwritten"}},
+		},
+		{
+			name:  "duplicate path",
+			files: []ResolvedFile{
+				{Path: conflictFile, Content: "first"},
+				{Path: conflictFile, Content: "second"},
+			},
+		},
+		{
+			name:  "newline in path",
+			files: []ResolvedFile{{Path: conflictFile + "\\nbase-only.txt", Content: "overwritten"}},
+		},
+		{
+			name:  "path traversal",
+			files: []ResolvedFile{{Path: "../base-only.txt", Content: "overwritten"}},
+		},
+		{
+			name:  "empty path",
+			files: []ResolvedFile{{Path: "", Content: "overwritten"}},
+		},
+		{
+			name:  "empty resolution list",
+			files: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CommitConflictResolution(
+				t.Context(), pr, doer, tt.files, "must not commit", buildTestCommitEnv(doer),
+			)
+			require.Error(t, err)
+		})
+	}
+}
