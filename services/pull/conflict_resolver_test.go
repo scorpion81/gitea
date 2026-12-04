@@ -237,7 +237,6 @@ func mockCheckQueue(t *testing.T) {
 	t.Cleanup(func() { AddPullRequestToCheckQueue = orig })
 }
 
-
 // TestCommitConflictResolutionRejectsUntrustedPaths verifies that callers
 // cannot modify files outside the pull request's conflict list or exploit the
 // line-oriented update-index input format.
@@ -255,7 +254,7 @@ func TestCommitConflictResolutionRejectsUntrustedPaths(t *testing.T) {
 			files: []ResolvedFile{{Path: "base-only.txt", Content: "overwritten"}},
 		},
 		{
-			name:  "duplicate path",
+			name: "duplicate path",
 			files: []ResolvedFile{
 				{Path: conflictFile, Content: "first"},
 				{Path: conflictFile, Content: "second"},
