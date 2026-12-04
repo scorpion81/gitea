@@ -178,7 +178,6 @@ class PullConflictEditor {
         useBase.textContent = `Accept target: ${this.targetBranch}`;
         toolbar.append(label, useHead, useBase);
         block.prepend(toolbar);
-        const initial = segment.head;
         useHead.addEventListener('click', () => {
           const view = editorSegment.view;
           if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: segment.head!}});
@@ -189,7 +188,6 @@ class PullConflictEditor {
           if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: segment.base!}});
           else textarea.value = segment.base!;
         });
-        void initial;
       }
       section.append(block);
       const editorSegment: EditorSegment = {textarea};
