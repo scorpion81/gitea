@@ -70,7 +70,7 @@ class PullConflictEditor {
     // Match complete marker lines and their width. Git may widen markers if
     // the file itself contains lines that look like conflict markers.
     while (index < lines.length) {
-      const startMatch = lines[index].match(/^(<{7,}) .*(?:\r?\n)?$/);
+      const startMatch = /^(<{7,}) .*(?:\r?\n)?$/.exec(lines[index]);
       if (!startMatch) {
         index++;
         continue;
@@ -82,13 +82,13 @@ class PullConflictEditor {
 
       for (let candidate = index + 1; candidate < lines.length; candidate++) {
         const line = lines[candidate];
-        const nestedStart = line.match(/^(<{7,}) .*(?:\r?\n)?$/);
-        if (nestedStart && nestedStart[1].length === markerWidth) {
+        const nestedStart = /^(<{7,}) .*(?:\r?\n)?$/.exec(line);
+        if (nestedStart?.[1].length === markerWidth) {
           restartAt = candidate;
           break;
         }
-        const separatorMatch = line.match(/^(={7,})(?:\r?\n)?$/);
-        if (separatorMatch && separatorMatch[1].length === markerWidth) {
+        const separatorMatch = /^(={7,})(?:\r?\n)?$/.exec(line);
+        if (separatorMatch?.[1].length === markerWidth) {
           separator = candidate;
           break;
         }
@@ -102,8 +102,8 @@ class PullConflictEditor {
       let end = -1;
       for (let candidate = separator + 1; candidate < lines.length; candidate++) {
         const line = lines[candidate];
-        const endMatch = line.match(/^(>{7,}) .*(?:\r?\n)?$/);
-        if (endMatch && endMatch[1].length === markerWidth) {
+        const endMatch = /^(>{7,}) .*(?:\r?\n)?$/.exec(line);
+        if (endMatch?.[1].length === markerWidth) {
           end = candidate;
           break;
         }
