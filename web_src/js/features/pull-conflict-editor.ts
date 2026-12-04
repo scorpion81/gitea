@@ -107,8 +107,8 @@ class PullConflictEditor {
           end = candidate;
           break;
         }
-        const nestedStart = line.match(/^(<{7,}) .*(?:\r?\n)?$/);
-        if (nestedStart && nestedStart[1].length === markerWidth) break;
+        const nestedStart = /^(<{7,}) .*(?:\r?\n)?$/.exec(line);
+        if (nestedStart?.[1].length === markerWidth) break;
       }
 
       if (end < 0) {
