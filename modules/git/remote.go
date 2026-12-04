@@ -93,6 +93,13 @@ func ParseRemoteAddr(remoteAddr, authUsername, authPassword string) (string, err
 	// converts SCP syntax to an ssh:// URL, so the checked port is the port
 	// passed to OpenSSH instead of a potentially overridden default.
 	if parsed, err := giturl.ParseGitURL(remoteAddr); err == nil && parsed.Scheme == "ssh" {
+		// The username field is also used for SSH push mirrors. Put it into the
+		// URL when the address does not already specify a username.
+		if parsed.User == nil && authUsername != "" {
+			parsed.User = url.User(authUsername)
+			remoteAddr = parsed.URL.String()
+		}
+
 		host := parsed.Hostname()
 		if net.ParseIP(host) != nil {
 			port := parsed.Port()
