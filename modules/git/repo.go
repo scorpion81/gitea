@@ -17,8 +17,8 @@ import (
 
 	"gitea.dev/modules/cache"
 	"gitea.dev/modules/git/gitcmd"
-	giturl "gitea.dev/modules/git/url"
 	"gitea.dev/modules/git/gitrepo"
+	giturl "gitea.dev/modules/git/url"
 	"gitea.dev/modules/setting"
 	"gitea.dev/modules/util"
 )
