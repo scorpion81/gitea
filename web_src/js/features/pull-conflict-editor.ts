@@ -170,7 +170,7 @@ class PullConflictEditor {
         const sourcePanel = document.createElement('div');
         sourcePanel.className = 'tw-min-w-0 tw-flex tw-flex-col tw-gap-2';
         const sourceHeading = document.createElement('strong');
-        sourceHeading.className = 'tw-text-sm tw-text-green';
+        sourceHeading.className = 'tw-text-sm tw-text-green-600';
         sourceHeading.textContent = `Source: ${this.sourceBranch}`;
         const sourceContent = document.createElement('pre');
         sourceContent.className = 'tw-overflow-auto tw-whitespace-pre-wrap tw-break-words tw-rounded tw-border tw-p-3 tw-font-mono tw-text-sm';
@@ -180,7 +180,7 @@ class PullConflictEditor {
         const targetPanel = document.createElement('div');
         targetPanel.className = 'tw-min-w-0 tw-flex tw-flex-col tw-gap-2';
         const targetHeading = document.createElement('strong');
-        targetHeading.className = 'tw-text-sm tw-text-blue';
+        targetHeading.className = 'tw-text-sm tw-text-blue-600';
         targetHeading.textContent = `Target: ${this.targetBranch}`;
         const targetContent = document.createElement('pre');
         targetContent.className = 'tw-overflow-auto tw-whitespace-pre-wrap tw-break-words tw-rounded tw-border tw-p-3 tw-font-mono tw-text-sm';
