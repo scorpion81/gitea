@@ -7,6 +7,7 @@ package git
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -185,9 +186,18 @@ func Clone(ctx context.Context, from, to string, opts CloneRepoOptions) error {
 	}
 
 	cmd := gitcmd.NewCommand().AddArguments("clone")
-	// Git must use OpenSSH's option syntax for SSH URLs, otherwise it may
-	// interpret an explicit port as part of the hostname.
+	// Normalize SSH URLs at the final clone boundary. Git interprets an
+	// explicitly empty password (ssh://user:@host:port/path) as SCP-like
+	// syntax and passes "host:port" to OpenSSH as the hostname.
 	if parsed, err := giturl.ParseGitURL(from); err == nil && parsed.Scheme == "ssh" {
+		if parsed.User != nil {
+			if password, hasPassword := parsed.User.Password(); hasPassword && password == "" {
+				parsed.User = url.User(parsed.User.Username())
+				from = parsed.URL.String()
+			}
+		}
+		// Git must use OpenSSH's option syntax for SSH URLs, otherwise it may
+		// interpret an explicit port as part of the hostname.
 		cmd.AddConfig("ssh.variant", "ssh")
 	}
 	if opts.SkipTLSVerify {
