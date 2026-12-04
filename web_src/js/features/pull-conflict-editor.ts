@@ -25,12 +25,14 @@ class PullConflictEditor {
 
   init() {
     const toggle = this.el.parentElement?.querySelector<HTMLButtonElement>('[data-pull-conflict-editor-toggle]');
-    toggle?.addEventListener('click', () => {
+    toggle?.addEventListener('click', async () => {
       this.el.classList.toggle('tw-hidden');
-      if (!this.editors.size) void this.loadFiles();
+      if (!this.editors.size) await this.loadFiles();
     });
     this.el.querySelector('[data-pull-conflict-cancel]')?.addEventListener('click', () => this.el.classList.add('tw-hidden'));
-    this.submitButton.addEventListener('click', () => void this.submit());
+    this.submitButton.addEventListener('click', async () => {
+      await this.submit();
+    });
   }
 
   private async loadFiles() {
@@ -69,7 +71,9 @@ class PullConflictEditor {
     const deleteText = document.createElement('span');
     deleteText.textContent = 'Delete this file in the merge result';
     deleteLabel.append(deleteCheckbox, deleteText);
-    deleteCheckbox.addEventListener('change', () => { textarea.disabled = deleteCheckbox.checked; });
+    deleteCheckbox.addEventListener('change', () => {
+      textarea.disabled = deleteCheckbox.checked
+    });
     section.append(heading, textarea, deleteLabel);
     this.list.append(section);
     this.editors.set(file.path, {textarea, deleteCheckbox});
@@ -87,7 +91,12 @@ class PullConflictEditor {
     try {
       const response = await POST(this.submitURL, {data: {files, message}});
       if (!response.ok) {
-        const body = await response.json().catch(() => null) as {message?: string, errorMessage?: string} | null;
+        let body: {message?: string, errorMessage?: string} | null = null;
+        try {
+          body = await response.json() as {message?: string, errorMessage?: string};
+        } catch {
+          // The response may not contain JSON.
+        }
         throw new Error(body?.message || body?.errorMessage || `Conflict resolution failed: HTTP ${response.status}`);
       }
       this.status.textContent = 'Conflict resolution committed. Reloading…';
