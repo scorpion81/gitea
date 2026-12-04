@@ -81,13 +81,16 @@ func GetConflictedFileContent(ctx context.Context, pr *issues_model.PullRequest,
 	}
 
 	baseBlobSHA, refErr := getBlobSHAFromRef(ctx, baseRepoPath, baseTipSHA, filePath)
-	if refErr != nil {
-		return "", fmt.Errorf("file %q not found in base branch: %w", filePath, refErr)
+	if refErr != nil && !errors.Is(refErr, errBlobNotFound) {
+		return "", fmt.Errorf("resolve file %q in base branch: %w", filePath, refErr)
 	}
 
 	headBlobSHA, refErr := getBlobSHAFromRef(ctx, headRepoPath, headTipSHA, filePath)
-	if refErr != nil {
-		return "", fmt.Errorf("file %q not found in head branch: %w", filePath, refErr)
+	if refErr != nil && !errors.Is(refErr, errBlobNotFound) {
+		return "", fmt.Errorf("resolve file %q in head branch: %w", filePath, refErr)
+	}
+	if baseBlobSHA == "" && headBlobSHA == "" {
+		return "", fmt.Errorf("file %q does not exist in either branch", filePath)
 	}
 
 	// Create a minimal temp directory for the three plain content files.
@@ -99,12 +102,12 @@ func GetConflictedFileContent(ctx context.Context, pr *issues_model.PullRequest,
 	defer os.RemoveAll(tmpDir)
 
 	// Extract blobs via git cat-file blob.
-	headFile, exErr := extractBlobToTempFile(ctx, headRepoPath, headBlobSHA, tmpDir, "head")
+	headFile, exErr := createBlobOrEmptyTempFile(ctx, headRepoPath, headBlobSHA, tmpDir, "head")
 	if exErr != nil {
 		return "", fmt.Errorf("extract head blob: %w", exErr)
 	}
 
-	baseFile, exErr := extractBlobToTempFile(ctx, baseRepoPath, baseBlobSHA, tmpDir, "base")
+	baseFile, exErr := createBlobOrEmptyTempFile(ctx, baseRepoPath, baseBlobSHA, tmpDir, "base")
 	if exErr != nil {
 		return "", fmt.Errorf("extract base blob: %w", exErr)
 	}
@@ -152,6 +155,7 @@ func GetConflictedFileContent(ctx context.Context, pr *issues_model.PullRequest,
 type ResolvedFile struct {
 	Path    string
 	Content string
+	Delete  bool
 }
 
 // CommitConflictResolution creates a merge commit on the head branch whose
@@ -271,39 +275,46 @@ func CommitConflictResolution(
 
 	// 2. Write each resolved file as a blob and stage it.
 	for _, f := range resolvedFiles {
-		content := strings.ReplaceAll(f.Content, "\r", "")
-
-		blobHash, _, gitErr := gitcmd.NewCommand("hash-object", "-w", "--stdin").
-			WithStdinBytes([]byte(content)).
-			WithDir(tmpDir).RunStdString(ctx)
-		if gitErr != nil {
-			return fmt.Errorf("hash-object %s: %w", f.Path, gitErr)
-		}
-		blobHash = strings.TrimSpace(blobHash)
-
-		mode := "100644"
-		if out, _, _ := gitcmd.NewCommand("ls-tree").
-			AddDynamicArguments(tmpRepoTrackingBranch, f.Path).
-			WithDir(tmpDir).RunStdString(ctx); out != "" {
-			if fields := strings.Fields(out); len(fields) > 0 {
-				mode = fields[0]
-			}
-		}
-
-		// Remove all unmerged index stages and add the resolved file as
-		// stage 0. --index-info works with bare repositories.
-		zeroHash := strings.Repeat("0", len(blobHash))
+		zeroHash := strings.Repeat("0", len(headTipSHA))
 		indexInfo := fmt.Sprintf(
 			"0 %s 1\t%s\n"+
 				"0 %s 2\t%s\n"+
-				"0 %s 3\t%s\n"+
-				"%s %s 0\t%s\n",
+				"0 %s 3\t%s\n",
 			zeroHash, f.Path,
 			zeroHash, f.Path,
 			zeroHash, f.Path,
-			mode, blobHash, f.Path,
 		)
 
+		if !f.Delete {
+			content := strings.ReplaceAll(f.Content, "\r", "")
+			blobHash, _, gitErr := gitcmd.NewCommand("hash-object", "-w", "--stdin").
+				WithStdinBytes([]byte(content)).
+				WithDir(tmpDir).RunStdString(ctx)
+			if gitErr != nil {
+				return fmt.Errorf("hash-object %s: %w", f.Path, gitErr)
+			}
+			blobHash = strings.TrimSpace(blobHash)
+
+			// Preserve the existing file mode, preferring the head side and
+			// falling back to the base side when the head deleted the file.
+			mode := "100644"
+			for _, ref := range []struct {
+				branch string
+			}{{tmpRepoTrackingBranch}, {tmpRepoBaseBranch}} {
+				if out, _, _ := gitcmd.NewCommand("ls-tree").
+					AddDynamicArguments(ref.branch, f.Path).
+					WithDir(tmpDir).RunStdString(ctx); out != "" {
+					if fields := strings.Fields(out); len(fields) > 0 {
+						mode = fields[0]
+						break
+					}
+				}
+			}
+			indexInfo += fmt.Sprintf("%s %s 0\t%s\n", mode, blobHash, f.Path)
+		}
+
+		// Remove all unmerged index stages. For a deletion, leave the path
+		// absent; otherwise add the resolved content as stage 0.
 		if gitErr := gitcmd.NewCommand("update-index", "--index-info").
 			WithStdinBytes([]byte(indexInfo)).
 			WithDir(tmpDir).RunWithStderr(ctx); gitErr != nil {
@@ -374,6 +385,22 @@ func getBlobSHAFromRef(ctx context.Context, repoPath, ref, filePath string) (str
 		return "", fmt.Errorf("unexpected ls-tree output: %s", out)
 	}
 	return fields[2], nil
+}
+
+// createBlobOrEmptyTempFile extracts a blob, or creates an empty file when
+// the path is absent on that side of a modify/delete conflict.
+func createBlobOrEmptyTempFile(ctx context.Context, repoPath, sha, tmpDir, label string) (string, error) {
+	if sha != "" {
+		return extractBlobToTempFile(ctx, repoPath, sha, tmpDir, label)
+	}
+	f, err := os.CreateTemp(tmpDir, label+"-empty-*")
+	if err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 // extractBlobToTempFile reads a git blob from repoPath via `git cat-file blob`
