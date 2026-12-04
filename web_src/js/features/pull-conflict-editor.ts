@@ -243,7 +243,7 @@ class PullConflictEditor {
   private async addFileEditor(file: ConflictFileResponse) {
     const section = document.createElement('section');
     section.className = 'tw-flex tw-flex-col tw-gap-3 tw-border tw-rounded tw-p-3';
-    section.hidden = true;
+    section.classList.add('tw-hidden');
     section.setAttribute('aria-label', `Conflict editor for ${file.path}`);
     const heading = document.createElement('h4');
     heading.className = 'tw-font-semibold tw-break-all';
@@ -314,7 +314,7 @@ class PullConflictEditor {
     this.activeFilePath = path;
     for (const panel of Array.from(this.filePanels.children) as HTMLElement[]) {
       const isActive = panel.getAttribute('aria-label') === `Conflict editor for ${path}`;
-      panel.hidden = !isActive;
+      panel.classList.toggle('tw-hidden', !isActive);
     }
     for (const button of Array.from(this.fileNavigation.querySelectorAll('button'))) {
       const isActive = button.textContent === path;
