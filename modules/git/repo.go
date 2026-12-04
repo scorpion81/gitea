@@ -17,6 +17,7 @@ import (
 
 	"gitea.dev/modules/cache"
 	"gitea.dev/modules/git/gitcmd"
+	giturl "gitea.dev/modules/git/url"
 	"gitea.dev/modules/git/gitrepo"
 	"gitea.dev/modules/setting"
 	"gitea.dev/modules/util"
@@ -184,6 +185,11 @@ func Clone(ctx context.Context, from, to string, opts CloneRepoOptions) error {
 	}
 
 	cmd := gitcmd.NewCommand().AddArguments("clone")
+	// Git must use OpenSSH's option syntax for SSH URLs, otherwise it may
+	// interpret an explicit port as part of the hostname.
+	if parsed, err := giturl.ParseGitURL(from); err == nil && parsed.Scheme == "ssh" {
+		cmd.AddConfig("ssh.variant", "ssh")
+	}
 	if opts.SkipTLSVerify {
 		cmd.AddArguments("-c", "http.sslVerify=false")
 	}
