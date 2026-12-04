@@ -242,7 +242,15 @@ func CommitConflictResolution(
 			}
 		}
 
-		if gitErr := gitcmd.NewCommand("update-index", "--cacheinfo").
+		// Remove all existing index stages for this path first. A three-way
+		// read-tree leaves stages 1/2/3 for conflicted paths; merely adding a
+		// stage-0 cache entry can leave those unmerged stages behind.
+		if gitErr := gitcmd.NewCommand("update-index", "--force-remove", "--").
+			AddDynamicArguments(f.Path).
+			WithDir(tmpDir).RunWithStderr(ctx); gitErr != nil {
+			return fmt.Errorf("update-index force-remove %s: %w", f.Path, gitErr)
+		}
+		if gitErr := gitcmd.NewCommand("update-index", "--add", "--cacheinfo").
 			AddDynamicArguments(mode + "," + blobHash + "," + f.Path).
 			WithDir(tmpDir).RunWithStderr(ctx); gitErr != nil {
 			return fmt.Errorf("update-index %s: %w", f.Path, gitErr)
