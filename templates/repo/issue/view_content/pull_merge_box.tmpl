@@ -40,7 +40,9 @@
 				<div class="item tw-hidden" data-global-init="initPullConflictEditor"
 					data-pull-conflict-files="{{JsonUtils.EncodeToString $issue.PullRequest.ConflictedFiles}}"
 					data-pull-conflict-file-url="{{$issue.Link}}/conflicts/file"
-					data-pull-conflict-submit-url="{{$issue.Link}}/conflicts">
+					data-pull-conflict-submit-url="{{$issue.Link}}/conflicts"
+					data-pull-conflict-head-branch="{{$issue.PullRequest.HeadBranch}}"
+					data-pull-conflict-base-branch="{{$issue.PullRequest.BaseBranch}}">
 					<div class="tw-w-full tw-flex tw-flex-col tw-gap-3">
 						<p>{{ctx.Locale.Tr "repo.pulls.resolve_conflicts_help"}}</p>
 						<div data-pull-conflict-file-list></div>
