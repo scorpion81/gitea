@@ -192,15 +192,6 @@ class PullConflictEditor {
       block.append(textarea);
       if (segment.head !== undefined && segment.base !== undefined) {
         block.classList.add('tw-rounded', 'tw-border', 'tw-p-3');
-        const markerStart = document.createElement('code');
-        markerStart.className = 'tw-text-xs tw-text-secondary';
-        markerStart.textContent = segment.startMarker || `<<<<<<< ${this.sourceBranch}`;
-        const markerSeparator = document.createElement('code');
-        markerSeparator.className = 'tw-text-xs tw-text-secondary';
-        markerSeparator.textContent = segment.separatorMarker || '=======';
-        const markerEnd = document.createElement('code');
-        markerEnd.className = 'tw-text-xs tw-text-secondary';
-        markerEnd.textContent = segment.endMarker || `>>>>>>> ${this.targetBranch}`;
         const rawHeading = document.createElement('strong');
         rawHeading.className = 'tw-text-sm';
         rawHeading.textContent = 'Ursprünglicher Konfliktblock (mit Git-Konfliktmarkern)';
@@ -251,8 +242,7 @@ class PullConflictEditor {
         const resultHeading = document.createElement('strong');
         resultHeading.className = 'tw-text-sm';
         resultHeading.textContent = 'Merge-Ergebnis (editierbar)';
-        block.prepend(rawHeading, rawConflict, markerStart, comparison, markerSeparator, resultHeading);
-        block.append(markerEnd);
+        block.prepend(rawHeading, rawConflict, comparison, resultHeading);
         useHead.addEventListener('click', () => {
           const view = editorSegment.view;
           if (view) view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: segment.head!}});
