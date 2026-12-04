@@ -89,6 +89,12 @@ func MigrateRepositoryGitData(ctx context.Context, u *user_model.User,
 		return repo, fmt.Errorf("failed to remove existing repo dir %q, err: %w", repo.FullName(), err)
 	}
 
+	cloneAddrForLog, err := util.SanitizeURL(opts.CloneAddr)
+	if err != nil {
+		cloneAddrForLog = "<invalid URL>"
+	}
+	log.Info("Migration clone address: %q", cloneAddrForLog)
+
 	if err := git.CloneExternalRepo(ctx, opts.CloneAddr, repo, git.CloneRepoOptions{
 		Mirror:        true,
 		Quiet:         true,
