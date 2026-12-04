@@ -1,0 +1,489 @@
+// Copyright 2025 The Gitea Authors. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+package pull
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	issues_model "gitea.dev/models/issues"
+	user_model "gitea.dev/models/user"
+	"gitea.dev/modules/git"
+	"gitea.dev/modules/git/gitcmd"
+	"gitea.dev/modules/git/gitrepo"
+	repo_module "gitea.dev/modules/repository"
+)
+
+// GetConflictedFileContent performs a 3-way merge for filePath and returns the
+// file content with standard git conflict markers.
+//
+// It works directly against the real head/base repository directories using
+// git cat-file and git merge-file, avoiding the expensive full clone performed
+// by createTemporaryRepoForPR.  Only a tiny temp directory holding the three
+// extracted blob files is created.
+//
+// pr.MergeBase must be populated (stored in the DB after the conflict check).
+func GetConflictedFileContent(ctx context.Context, pr *issues_model.PullRequest, filePath string) (string, error) {
+	if loadErr := pr.LoadBaseRepo(ctx); loadErr != nil {
+		return "", fmt.Errorf("load base repo: %w", loadErr)
+	}
+	if loadErr := pr.LoadHeadRepo(ctx); loadErr != nil {
+		return "", fmt.Errorf("load head repo: %w", loadErr)
+	}
+
+	baseRepoPath := gitrepo.RepoLocalPath(pr.BaseRepo)
+
+	// For same-repo PRs the head path is identical; for forks use the fork's path.
+	headRepoPath := baseRepoPath
+	if !pr.IsSameRepo() {
+		headRepoPath = gitrepo.RepoLocalPath(pr.HeadRepo)
+	}
+
+	// Resolve branch tips directly from the real repositories.
+	baseTipSHA, _, gitErr := gitcmd.NewCommand("rev-parse").
+		AddDynamicArguments(git.BranchPrefix + pr.BaseBranch).
+		WithDir(baseRepoPath).RunStdString(ctx)
+	if gitErr != nil {
+		return "", fmt.Errorf("rev-parse base branch: %w", gitErr)
+	}
+	baseTipSHA = strings.TrimSpace(baseTipSHA)
+
+	headTipSHA, _, gitErr := gitcmd.NewCommand("rev-parse").
+		AddDynamicArguments(git.BranchPrefix + pr.HeadBranch).
+		WithDir(headRepoPath).RunStdString(ctx)
+	if gitErr != nil {
+		return "", fmt.Errorf("rev-parse head branch: %w", gitErr)
+	}
+	headTipSHA = strings.TrimSpace(headTipSHA)
+
+	// Prefer the stored merge base (set by the conflict check); recompute only
+	// if it is missing.
+	mergeBaseSHA := pr.MergeBase
+	if mergeBaseSHA == "" {
+		var mbErr error
+		mergeBaseSHA, mbErr = git.MergeBase(ctx, pr.BaseRepo, baseTipSHA, headTipSHA)
+		if mbErr != nil {
+			return "", fmt.Errorf("compute merge-base: %w", mbErr)
+		}
+	}
+
+	// Resolve blob SHAs. Ancestor and base blobs are in the base repo.
+	// Head blob is in the head repo (fork or same).
+	ancestorBlobSHA, refErr := getBlobSHAFromRef(ctx, baseRepoPath, mergeBaseSHA, filePath)
+	if refErr != nil && !errors.Is(refErr, errBlobNotFound) {
+		return "", fmt.Errorf("resolve file %q in merge base: %w", filePath, refErr)
+	}
+
+	baseBlobSHA, refErr := getBlobSHAFromRef(ctx, baseRepoPath, baseTipSHA, filePath)
+	if refErr != nil && !errors.Is(refErr, errBlobNotFound) {
+		return "", fmt.Errorf("resolve file %q in base branch: %w", filePath, refErr)
+	}
+
+	headBlobSHA, refErr := getBlobSHAFromRef(ctx, headRepoPath, headTipSHA, filePath)
+	if refErr != nil && !errors.Is(refErr, errBlobNotFound) {
+		return "", fmt.Errorf("resolve file %q in head branch: %w", filePath, refErr)
+	}
+	if baseBlobSHA == "" && headBlobSHA == "" {
+		return "", fmt.Errorf("file %q does not exist in either branch", filePath)
+	}
+
+	// Create a minimal temp directory for the three plain content files.
+	// git merge-file works on regular files and does not require a git repo.
+	tmpDir, tmpErr := os.MkdirTemp("", "gitea-conflict-*")
+	if tmpErr != nil {
+		return "", fmt.Errorf("create temp dir: %w", tmpErr)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	// Extract blobs via git cat-file blob.
+	headFile, exErr := createBlobOrEmptyTempFile(ctx, headRepoPath, headBlobSHA, tmpDir, "head")
+	if exErr != nil {
+		return "", fmt.Errorf("extract head blob: %w", exErr)
+	}
+
+	baseFile, exErr := createBlobOrEmptyTempFile(ctx, baseRepoPath, baseBlobSHA, tmpDir, "base")
+	if exErr != nil {
+		return "", fmt.Errorf("extract base blob: %w", exErr)
+	}
+
+	var ancestorFile string
+	if ancestorBlobSHA != "" {
+		ancestorFile, exErr = extractBlobToTempFile(ctx, baseRepoPath, ancestorBlobSHA, tmpDir, "ancestor")
+		if exErr != nil {
+			return "", fmt.Errorf("extract ancestor blob: %w", exErr)
+		}
+	} else {
+		// File added independently on both branches — use an empty ancestor.
+		f, ferr := os.CreateTemp(tmpDir, "ancestor-empty-*")
+		if ferr != nil {
+			return "", fmt.Errorf("create empty ancestor: %w", ferr)
+		}
+		f.Close()
+		ancestorFile = f.Name()
+	}
+
+	// git merge-file <current> <ancestor> <other>
+	// current = head file  -> labeled HeadBranch in <<<<<<< line
+	// other   = base file  -> labeled BaseBranch in >>>>>>> line
+	// Non-zero exit is expected when conflicts remain unresolvable.
+	mergeErr := gitcmd.NewCommand("merge-file", "-L").
+		AddDynamicArguments(pr.HeadBranch).
+		AddArguments("-L", "base", "-L").
+		AddDynamicArguments(pr.BaseBranch).
+		AddDynamicArguments(headFile, ancestorFile, baseFile).
+		WithDir(baseRepoPath).RunWithStderr(ctx)
+
+	content, readErr := os.ReadFile(headFile)
+	if readErr != nil {
+		return "", fmt.Errorf("read merged file: %w", readErr)
+	}
+	// git merge-file returns the number of conflict hunks as its exit status,
+	// not a fixed status of 1. Treat a non-zero status as an expected conflict
+	// only when it matches the number of conflict markers written to the file.
+	if mergeErr != nil {
+		conflictCount := strings.Count(string(content), "<<<<<<<")
+		if conflictCount == 0 || !gitcmd.IsErrorExitCode(mergeErr, conflictCount) {
+			return "", fmt.Errorf("merge conflicted file %q: %w", filePath, mergeErr)
+		}
+	}
+	return string(content), nil
+}
+
+// ResolvedFile holds the resolution for a conflicted file. Set Delete to
+// true to remove the path from the merge result instead of writing Content.
+type ResolvedFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Delete  bool   `json:"delete,omitempty"`
+}
+
+// CommitConflictResolution creates a merge commit on the head branch whose
+// second parent is the current base branch tip.  This makes the PR conflict
+// check find no conflicts.  After a successful push the function schedules an
+// immediate re-check so the merge box updates without waiting for the next
+// page load.
+func CommitConflictResolution(
+	ctx context.Context,
+	pr *issues_model.PullRequest,
+	doer *user_model.User,
+	resolvedFiles []ResolvedFile,
+	commitMsg string,
+	commitEnv []string,
+) error {
+	// Only files reported as conflicted by the current pull request may be
+	// submitted for resolution. Validate paths before passing them to Git's
+	// index-info parser, whose input is line-oriented.
+	if len(pr.ConflictedFiles) == 0 {
+		return fmt.Errorf("pull request has no conflicted files")
+	}
+	if len(resolvedFiles) == 0 {
+		return fmt.Errorf("no conflict resolutions provided")
+	}
+	conflicted := make(map[string]struct{}, len(pr.ConflictedFiles))
+	for _, filePath := range pr.ConflictedFiles {
+		conflicted[filePath] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(resolvedFiles))
+	for _, file := range resolvedFiles {
+		if file.Path == "" || file.Path == "." || path.IsAbs(file.Path) ||
+			path.Clean(file.Path) != file.Path || strings.ContainsAny(file.Path, "\x00\r\n") {
+			return fmt.Errorf("invalid conflict resolution path %q", file.Path)
+		}
+		if _, ok := conflicted[file.Path]; !ok {
+			return fmt.Errorf("file %q is not listed as conflicted in the pull request", file.Path)
+		}
+		if _, ok := seen[file.Path]; ok {
+			return fmt.Errorf("duplicate conflict resolution for file %q", file.Path)
+		}
+		seen[file.Path] = struct{}{}
+	}
+
+	if loadErr := pr.LoadBaseRepo(ctx); loadErr != nil {
+		return fmt.Errorf("load base repo: %w", loadErr)
+	}
+	if loadErr := pr.LoadHeadRepo(ctx); loadErr != nil {
+		return fmt.Errorf("load head repo: %w", loadErr)
+	}
+
+	baseRepoPath := gitrepo.RepoLocalPath(pr.BaseRepo)
+	headRepoPath := gitrepo.RepoLocalPath(pr.HeadRepo)
+
+	// Resolve current branch tips from the real repositories.
+	baseTipSHA, _, gitErr := gitcmd.NewCommand("rev-parse").
+		AddDynamicArguments(git.BranchPrefix + pr.BaseBranch).
+		WithDir(baseRepoPath).RunStdString(ctx)
+	if gitErr != nil {
+		return fmt.Errorf("rev-parse base: %w", gitErr)
+	}
+	baseTipSHA = strings.TrimSpace(baseTipSHA)
+
+	headTipSHA, _, gitErr := gitcmd.NewCommand("rev-parse").
+		AddDynamicArguments(git.BranchPrefix + pr.HeadBranch).
+		WithDir(headRepoPath).RunStdString(ctx)
+	if gitErr != nil {
+		return fmt.Errorf("rev-parse head: %w", gitErr)
+	}
+	headTipSHA = strings.TrimSpace(headTipSHA)
+
+	// Build a minimal bare git repository using only Go file operations—
+	// no git init or git fetch needed. Alternates make both repos' objects
+	// readable; new objects are written to tmpDir and pushed to head repo.
+	tmpDir, tmpErr := os.MkdirTemp("", "gitea-conflict-merge-*")
+	if tmpErr != nil {
+		return fmt.Errorf("create temp dir: %w", tmpErr)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	if initErr := initMinimalBareRepo(tmpDir, pr, baseTipSHA, headTipSHA); initErr != nil {
+		return fmt.Errorf("init minimal bare repo: %w", initErr)
+	}
+
+	// tmpDir is now a bare git repo with:
+	//   refs/heads/base     -> baseTipSHA
+	//   refs/heads/tracking -> headTipSHA
+	//   objects via alternates pointing to the real repos
+
+	// 1. Perform a real three-way merge of the common ancestor, head, and base.
+	// This stages all automatically mergeable changes from the base branch and
+	// leaves only genuinely conflicting paths unmerged in the index.
+	mergeBaseSHA, _, gitErr := gitcmd.NewCommand("merge-base").
+		AddDynamicArguments(headTipSHA, baseTipSHA).
+		WithDir(tmpDir).RunStdString(ctx)
+	if gitErr != nil {
+		return fmt.Errorf("merge-base: %w", gitErr)
+	}
+	mergeBaseSHA = strings.TrimSpace(mergeBaseSHA)
+	if mergeBaseSHA == "" {
+		return fmt.Errorf("merge-base returned an empty commit")
+	}
+	// read-tree's three-way merge mode requires a worktree context, even
+	// though it only updates the index when -u is not specified. Keep that
+	// worktree separate from the bare git directory.
+	workTreeDir, workTreeErr := os.MkdirTemp("", "gitea-conflict-worktree-*")
+	if workTreeErr != nil {
+		return fmt.Errorf("create temporary worktree: %w", workTreeErr)
+	}
+	defer os.RemoveAll(workTreeDir)
+
+	if gitErr := gitcmd.NewCommand("read-tree", "-m").
+		AddDynamicArguments(mergeBaseSHA, headTipSHA, baseTipSHA).
+		WithEnv([]string{"GIT_WORK_TREE=" + workTreeDir}).
+		WithDir(tmpDir).RunWithStderr(ctx); gitErr != nil {
+		return fmt.Errorf("read-tree three-way merge: %w", gitErr)
+	}
+
+	// 2. Write each resolved file as a blob and stage it.
+	for _, f := range resolvedFiles {
+		zeroHash := strings.Repeat("0", len(headTipSHA))
+		indexInfo := fmt.Sprintf(
+			"0 %s 1\t%s\n"+
+				"0 %s 2\t%s\n"+
+				"0 %s 3\t%s\n",
+			zeroHash, f.Path,
+			zeroHash, f.Path,
+			zeroHash, f.Path,
+		)
+
+		if !f.Delete {
+			content := strings.ReplaceAll(f.Content, "\r", "")
+			blobHash, _, gitErr := gitcmd.NewCommand("hash-object", "-w", "--stdin").
+				WithStdinBytes([]byte(content)).
+				WithDir(tmpDir).RunStdString(ctx)
+			if gitErr != nil {
+				return fmt.Errorf("hash-object %s: %w", f.Path, gitErr)
+			}
+			blobHash = strings.TrimSpace(blobHash)
+
+			// Preserve the existing file mode, preferring the head side and
+			// falling back to the base side when the head deleted the file.
+			mode := "100644"
+			for _, ref := range []struct {
+				branch string
+			}{{tmpRepoTrackingBranch}, {tmpRepoBaseBranch}} {
+				if out, _, _ := gitcmd.NewCommand("ls-tree").
+					AddDynamicArguments(ref.branch, f.Path).
+					WithDir(tmpDir).RunStdString(ctx); out != "" {
+					if fields := strings.Fields(out); len(fields) > 0 {
+						mode = fields[0]
+						break
+					}
+				}
+			}
+			indexInfo += fmt.Sprintf("%s %s 0\t%s\n", mode, blobHash, f.Path)
+		}
+
+		// Remove all unmerged index stages. For a deletion, leave the path
+		// absent; otherwise add the resolved content as stage 0.
+		if gitErr := gitcmd.NewCommand("update-index", "--index-info").
+			WithStdinBytes([]byte(indexInfo)).
+			WithDir(tmpDir).RunWithStderr(ctx); gitErr != nil {
+			return fmt.Errorf("update-index %s: %w", f.Path, gitErr)
+		}
+	}
+
+	// 3. Build the new tree object.
+	newTreeHash, _, gitErr := gitcmd.NewCommand("write-tree").
+		WithDir(tmpDir).RunStdString(ctx)
+	if gitErr != nil {
+		return fmt.Errorf("write-tree: %w", gitErr)
+	}
+	newTreeHash = strings.TrimSpace(newTreeHash)
+
+	// 4. Parent SHAs were already resolved from the real repos above.
+
+	// 5. Create the merge commit: parent1 = old head tip, parent2 = base tip.
+	newCommitHash, _, gitErr := gitcmd.NewCommand("commit-tree").
+		AddDynamicArguments(newTreeHash).
+		AddArguments("-p").AddDynamicArguments(headTipSHA).
+		AddArguments("-p").AddDynamicArguments(baseTipSHA).
+		AddArguments("-m").AddDynamicArguments(commitMsg).
+		WithEnv(commitEnv).
+		WithDir(tmpDir).RunStdString(ctx)
+	if gitErr != nil {
+		return fmt.Errorf("commit-tree: %w", gitErr)
+	}
+	newCommitHash = strings.TrimSpace(newCommitHash)
+
+	// 6. Push to the actual head repository.
+	pushEnv := repo_module.PushingEnvironment(doer, pr.HeadRepo)
+	if pushErr := git.PushFromLocal(ctx, tmpDir, pr.HeadRepo, git.PushOptions{
+		Branch:         newCommitHash + ":" + git.BranchPrefix + pr.HeadBranch,
+		ForceWithLease: git.BranchPrefix + pr.HeadBranch + ":" + headTipSHA,
+		Env:            pushEnv,
+	}); pushErr != nil {
+		return fmt.Errorf("push to head repo: %w", pushErr)
+	}
+
+	// 7. Schedule an immediate re-check so the PR page shows "checking" /
+	// "mergeable" without waiting for a subsequent page load or git-hook.
+	StartPullRequestCheckImmediately(ctx, pr)
+
+	return nil
+}
+
+// errBlobNotFound indicates that a path does not exist in a tree. Other Git
+// errors must not be mistaken for an absent file in the merge base.
+var errBlobNotFound = errors.New("blob not found")
+
+// getBlobSHAFromRef returns the blob object SHA for filePath at the given git
+// ref (branch name or commit SHA) inside repoPath.
+func getBlobSHAFromRef(ctx context.Context, repoPath, ref, filePath string) (string, error) {
+	out, _, gitErr := gitcmd.NewCommand("ls-tree", "--").
+		AddDynamicArguments(ref, filePath).
+		WithDir(repoPath).RunStdString(ctx)
+	if gitErr != nil {
+		return "", gitErr
+	}
+	out = strings.TrimSpace(out)
+	if out == "" {
+		return "", fmt.Errorf("%w: file %q at ref %s", errBlobNotFound, filePath, ref)
+	}
+	// ls-tree output: "{mode} {type} {sha}\t{path}"
+	fields := strings.Fields(out)
+	if len(fields) < 3 {
+		return "", fmt.Errorf("unexpected ls-tree output: %s", out)
+	}
+	return fields[2], nil
+}
+
+// createBlobOrEmptyTempFile extracts a blob, or creates an empty file when
+// the path is absent on that side of a modify/delete conflict.
+func createBlobOrEmptyTempFile(ctx context.Context, repoPath, sha, tmpDir, label string) (string, error) {
+	if sha != "" {
+		return extractBlobToTempFile(ctx, repoPath, sha, tmpDir, label)
+	}
+	f, err := os.CreateTemp(tmpDir, label+"-empty-*")
+	if err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// extractBlobToTempFile reads a git blob from repoPath via `git cat-file blob`
+// and writes it to a new temp file inside tmpDir, returning the full path.
+func extractBlobToTempFile(ctx context.Context, repoPath, sha, tmpDir, label string) (string, error) {
+	data, _, gitErr := gitcmd.NewCommand("cat-file", "blob").
+		AddDynamicArguments(sha).
+		WithDir(repoPath).RunStdBytes(ctx)
+	if gitErr != nil {
+		return "", fmt.Errorf("cat-file blob %s (%s): %w", sha, label, gitErr)
+	}
+	f, ferr := os.CreateTemp(tmpDir, label+"-*")
+	if ferr != nil {
+		return "", ferr
+	}
+	defer f.Close()
+	if _, werr := f.Write(data); werr != nil {
+		return "", werr
+	}
+	return filepath.Join(tmpDir, filepath.Base(f.Name())), nil
+}
+
+// initMinimalBareRepo creates a minimal bare git repository in dir using only
+// Go file operations (no git init, no git fetch).  The repository's object
+// store is wired via alternates to the real base and head repositories, making
+// all existing git objects readable without copying them.  Two fake branch refs
+// are written so subsequent git plumbing commands can address the branch tips
+// by the conventional names (tmpRepoBaseBranch / tmpRepoTrackingBranch).
+func initMinimalBareRepo(dir string, pr *issues_model.PullRequest, baseTipSHA, headTipSHA string) error {
+	// Create the minimum directory structure required for a bare git repo.
+	for _, sub := range []string{
+		filepath.Join(dir, "objects", "info"),
+		filepath.Join(dir, "objects", "pack"),
+		filepath.Join(dir, "refs", "heads"),
+	} {
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			return err
+		}
+	}
+
+	// HEAD must exist for git to recognise the directory as a repo.
+	if err := os.WriteFile(
+		filepath.Join(dir, "HEAD"),
+		[]byte("ref: refs/heads/"+tmpRepoTrackingBranch+"\n"),
+		0o644,
+	); err != nil {
+		return err
+	}
+
+	// alternates: make both repos' objects readable from this bare repo.
+	// For same-repo PRs the base and head paths are identical; write the
+	// path once (deduplication is not required but keeps the file tidy).
+	baseObjPath := filepath.Join(gitrepo.RepoLocalPath(pr.BaseRepo), "objects")
+	headObjPath := filepath.Join(gitrepo.RepoLocalPath(pr.HeadRepo), "objects")
+	alternates := baseObjPath + "\n"
+	if !pr.IsSameRepo() {
+		alternates += headObjPath + "\n"
+	}
+	if err := os.WriteFile(
+		filepath.Join(dir, "objects", "info", "alternates"),
+		[]byte(alternates),
+		0o644,
+	); err != nil {
+		return err
+	}
+
+	// Write fake branch refs so git plumbing commands can address both tips.
+	for name, sha := range map[string]string{
+		tmpRepoBaseBranch:     baseTipSHA,
+		tmpRepoTrackingBranch: headTipSHA,
+	} {
+		if err := os.WriteFile(
+			filepath.Join(dir, "refs", "heads", name),
+			[]byte(sha+"\n"),
+			0o644,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}

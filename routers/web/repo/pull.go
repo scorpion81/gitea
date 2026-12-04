@@ -7,6 +7,7 @@ package repo
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -1480,6 +1481,98 @@ func UpdatePullRequestTarget(ctx *context.Context) {
 	}
 	ctx.JSON(http.StatusOK, map[string]any{
 		"base_branch": pr.BaseBranch,
+	})
+}
+
+type pullConflictResolutionRequest struct {
+	Files   []pull_service.ResolvedFile `json:"files"`
+	Message string                     `json:"message"`
+}
+
+// GetPullConflictedFileContent returns the merge-marker content for one conflicted file.
+func GetPullConflictedFileContent(ctx *context.Context) {
+	issue, ok := getPullInfo(ctx)
+	if !ok {
+		return
+	}
+	if issue.IsClosed || issue.PullRequest.HasMerged {
+		ctx.NotFound()
+		return
+	}
+
+	filePath := ctx.FormString("path")
+	if !slices.Contains(issue.PullRequest.ConflictedFiles, filePath) {
+		ctx.NotFound()
+		return
+	}
+
+	content, err := pull_service.GetConflictedFileContent(ctx, issue.PullRequest, filePath)
+	if err != nil {
+		log.Error("Get conflicted file content for pull request %d, path %q: %v", issue.Index, filePath, err)
+		ctx.ServerErrorAuto(err)
+		return
+	}
+	ctx.JSON(http.StatusOK, map[string]any{
+		"path":    filePath,
+		"content": content,
+	})
+}
+
+// CommitPullConflictResolution creates a merge commit containing all submitted file resolutions.
+func CommitPullConflictResolution(ctx *context.Context) {
+	issue, ok := getPullInfo(ctx)
+	if !ok {
+		return
+	}
+	if issue.IsClosed || issue.PullRequest.HasMerged {
+		ctx.NotFound()
+		return
+	}
+
+	updatePermission, err := pull_service.CheckUserAllowedToUpdate(ctx, issue.PullRequest, ctx.Doer, ctx.Repo.Permission)
+	if err != nil {
+		ctx.ServerErrorAuto(err)
+		return
+	}
+	if !updatePermission.MergeAllowed {
+		ctx.HTTPError(http.StatusForbidden)
+		return
+	}
+
+	var request pullConflictResolutionRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(ctx.Resp, ctx.Req.Body, 32<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		ctx.HTTPError(http.StatusBadRequest, "Invalid conflict resolution request")
+		return
+	}
+	if len(request.Files) == 0 {
+		ctx.HTTPError(http.StatusBadRequest, "No conflict resolutions provided")
+		return
+	}
+
+	commitMessage := strings.TrimSpace(request.Message)
+	if commitMessage == "" {
+		commitMessage = fmt.Sprintf("Resolve merge conflicts for #%d", issue.Index)
+	}
+	sig := ctx.Doer.NewGitSig()
+	commitDate := sig.When.Format(time.RFC3339)
+	commitEnv := []string{
+		"GIT_AUTHOR_NAME=" + sig.Name,
+		"GIT_AUTHOR_EMAIL=" + sig.Email,
+		"GIT_AUTHOR_DATE=" + commitDate,
+		"GIT_COMMITTER_NAME=" + sig.Name,
+		"GIT_COMMITTER_EMAIL=" + sig.Email,
+		"GIT_COMMITTER_DATE=" + commitDate,
+	}
+	if err := pull_service.CommitConflictResolution(ctx, issue.PullRequest, ctx.Doer, request.Files, commitMessage, commitEnv); err != nil {
+		log.Error("Commit conflict resolution for pull request %d failed: %v", issue.Index, err)
+		ctx.ServerErrorAuto(err)
+		return
+	}
+
+	ctx.JSON(http.StatusOK, map[string]any{
+		"message": "Conflict resolution committed",
 	})
 }
 
